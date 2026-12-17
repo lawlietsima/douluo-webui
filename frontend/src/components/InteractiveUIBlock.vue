@@ -1,0 +1,419 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import { Check, ChevronRight, CornerDownLeft, Send } from 'lucide-vue-next'
+import type { UIBlockData } from '../types'
+
+const props = defineProps<{
+  block: UIBlockData
+  disabled?: boolean
+  flush?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'send', text: string): void
+  (e: 'fill', text: string): void
+}>()
+
+const inputValues = reactive<Record<string, string>>({})
+const selectedChoices = reactive<Record<string, string>>({})
+const customChoices = reactive<Record<string, string>>({})
+
+// Initialize defaults
+for (const inp of props.block.inputs || []) {
+  if (inp.default_value && !inputValues[inp.key]) {
+    inputValues[inp.key] = inp.default_value
+  }
+}
+
+const hasForm = computed(
+  () => (props.block.inputs?.length || 0) > 0 || (props.block.choice_groups?.length || 0) > 0,
+)
+
+const showStats = computed(() => hasForm.value && (props.block.stats?.length || 0) > 0)
+
+const isCompactForm = computed(
+  () => (props.block.choice_groups?.length || 0) >= 2 || Boolean(props.flush),
+)
+
+const CN_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+const freeActionInput = ref('')
+
+function isFreeActionItem(act: { label: string; detail?: string }): boolean {
+  return /^(?:[一二三四五六七八九十\d]+[、.．]\s*)?(?:自由|自由行动|自定义|其他行动|自己说)/.test(
+    (act.label || '').trim(),
+  )
+}
+
+const concreteActions = computed(() =>
+  (props.block.actions || []).filter((a) => !isFreeActionItem(a)),
+)
+
+const freeActionPlaceholder = computed(() => {
+  const hit = (props.block.actions || []).find((a) => isFreeActionItem(a))
+  return hit?.detail?.trim() || '你想做什么，直接输入并回车发送'
+})
+
+const freeActionPrefix = computed(() => {
+  const idx = concreteActions.value.length
+  return `${CN_NUMERALS[idx] || String(idx + 1)}、自由`
+})
+
+function submitFreeAction() {
+  if (props.disabled) return
+  const text = freeActionInput.value.trim()
+  if (!text) return
+  freeActionInput.value = ''
+  emit('send', text)
+}
+
+function handleFreeKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Enter' && !ev.isComposing) {
+    ev.preventDefault()
+    submitFreeAction()
+  }
+}
+
+const choiceProgress = computed(() => {
+  const total = props.block.choice_groups?.length || 0
+  if (!total) return null
+  const picked = (props.block.choice_groups || []).filter((g) => Boolean(selectedChoices[g.key])).length
+  return { picked, total }
+})
+
+function isCustomOption(label: string): boolean {
+  return /别的|自由|自定义|你说/.test(label)
+}
+
+function selectOption(groupKey: string, label: string) {
+  selectedChoices[groupKey] = label
+}
+
+function buildComposedText(): string {
+  const parts: string[] = []
+  for (const inp of props.block.inputs || []) {
+    const val = (inputValues[inp.key] ?? inp.default_value ?? '').trim()
+    if (val) parts.push(`${inp.key}：${val}`)
+  }
+  for (const grp of props.block.choice_groups || []) {
+    const picked = selectedChoices[grp.key]
+    if (!picked) continue
+    if (isCustomOption(picked) && customChoices[grp.key]?.trim()) {
+      parts.push(`${grp.key}：${customChoices[grp.key].trim()}`)
+    } else {
+      parts.push(`${grp.key}：${picked}`)
+    }
+  }
+  return parts.join('；')
+}
+
+const canSubmitForm = computed(() => buildComposedText().length > 0)
+
+function submitForm() {
+  const text = buildComposedText()
+  if (text) emit('send', text)
+}
+
+function fillForm() {
+  const text = buildComposedText()
+  if (text) emit('fill', text)
+}
+</script>
+
+<template>
+  <div class="ui-block-card" :class="{ compact: isCompactForm, flush: props.flush }">
+    <div v-if="block.title || block.notice" class="ub-head">
+      <div v-if="block.title || block.subtitle" class="ub-title-row">
+        <span v-if="block.title" class="ub-title">{{ block.title }}</span>
+        <span v-if="block.subtitle" class="ub-sub">{{ block.subtitle }}</span>
+      </div>
+      <div v-if="block.notice" class="ub-notice">{{ block.notice }}</div>
+    </div>
+
+    <div v-if="showStats || block.inputs?.length" class="ub-meta-row">
+      <div v-if="showStats" class="ub-stats">
+        <div v-for="(st, i) in block.stats" :key="i" class="stat-pill">
+          <span class="st-k">{{ st.label }}</span>
+          <span class="st-v">{{ st.value }}</span>
+        </div>
+      </div>
+
+      <div v-if="block.inputs?.length" class="ub-inputs">
+        <label v-for="inp in block.inputs" :key="inp.key" class="ub-field">
+          <span class="ub-field-label">{{ inp.label }}</span>
+          <input
+            v-model="inputValues[inp.key]"
+            class="ios-input ub-input-el"
+            :placeholder="inp.placeholder || ''"
+            :disabled="disabled"
+          />
+        </label>
+      </div>
+    </div>
+
+    <div v-for="grp in block.choice_groups || []" :key="grp.key" class="ub-group">
+      <div class="ub-group-head">
+        <span class="ub-group-title">{{ grp.title }}</span>
+        <span v-if="grp.description" class="ub-group-desc" :title="grp.description">{{ grp.description }}</span>
+      </div>
+      <div class="ub-options">
+        <button
+          v-for="opt in grp.options"
+          :key="opt.id + opt.label"
+          type="button"
+          class="opt-card"
+          :class="{ selected: selectedChoices[grp.key] === opt.label }"
+          :title="opt.detail || opt.label"
+          :disabled="disabled"
+          @click="selectOption(grp.key, opt.label)"
+        >
+          <div class="opt-top">
+            <span class="opt-label">{{ opt.label }}</span>
+            <span class="opt-check" aria-hidden="true">
+              <Check v-if="selectedChoices[grp.key] === opt.label" :size="12" :stroke-width="2.4" />
+            </span>
+          </div>
+          <p v-if="opt.detail" class="opt-detail">{{ opt.detail }}</p>
+        </button>
+      </div>
+      <input
+        v-if="selectedChoices[grp.key] && isCustomOption(selectedChoices[grp.key])"
+        v-model="customChoices[grp.key]"
+        class="ios-input mt-6"
+        :placeholder="`输入自定义的${grp.title}…`"
+        :disabled="disabled"
+      />
+    </div>
+
+    <div v-if="hasForm" class="ub-submit-bar">
+      <span v-if="choiceProgress" class="ub-progress">
+        已选 {{ choiceProgress.picked }} / {{ choiceProgress.total }} 项
+      </span>
+      <div class="ub-submit-btns">
+        <button
+          type="button"
+          class="ios-btn"
+          :disabled="disabled || !canSubmitForm"
+          @click="fillForm"
+        >
+          <CornerDownLeft :size="13" :stroke-width="1.75" aria-hidden="true" />
+          <span>填入输入框</span>
+        </button>
+        <button
+          type="button"
+          class="ios-btn ios-btn-primary"
+          :disabled="disabled || !canSubmitForm"
+          @click="submitForm"
+        >
+          <Send :size="13" :stroke-width="1.75" aria-hidden="true" />
+          <span>确认选择并发送</span>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="block.actions?.length" class="ub-actions">
+      <div
+        v-for="(act, idx) in hasForm ? block.actions : concreteActions"
+        :key="idx"
+        class="act-row"
+      >
+        <button
+          type="button"
+          class="act-main"
+          :disabled="disabled"
+          @click="emit('send', act.label)"
+        >
+          <div class="act-texts">
+            <span class="act-label">{{ act.label }}</span>
+            <span v-if="act.detail" class="act-detail">{{ act.detail }}</span>
+          </div>
+          <ChevronRight :size="15" :stroke-width="1.75" aria-hidden="true" class="act-arrow" />
+        </button>
+      </div>
+
+      <div v-if="!hasForm" class="act-row act-free-row">
+        <span class="act-free-label">{{ freeActionPrefix }}</span>
+        <input
+          v-model="freeActionInput"
+          type="text"
+          class="ios-input act-free-input"
+          :placeholder="freeActionPlaceholder"
+          :disabled="disabled"
+          @keydown="handleFreeKeydown"
+        />
+        <button
+          type="button"
+          class="ios-btn ios-btn-primary act-free-send"
+          :disabled="disabled || !freeActionInput.trim()"
+          title="发送自由指令"
+          aria-label="发送自由指令"
+          @click="submitFreeAction"
+        >
+          <Send :size="13" :stroke-width="1.8" aria-hidden="true" />
+          <span>发送</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ui-block-card {
+  margin-top: 12px;
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ui-block-card.flush {
+  margin-top: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+.ui-block-card.compact {
+  gap: 8px;
+}
+.ui-block-card.compact:not(.flush) {
+  padding: 10px 12px;
+}
+.ub-head { display: flex; flex-direction: column; gap: 2px; }
+.ub-title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.ub-title { font-size: 14px; font-weight: 600; color: var(--ios-label-primary); }
+.ub-sub { font-size: 12px; color: var(--ios-label-secondary); }
+.ub-notice { font-size: 11.5px; color: var(--ios-accent); line-height: 1.35; }
+.ub-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ub-stats { display: flex; flex-wrap: wrap; gap: 5px; }
+.stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+  font-size: 11.5px;
+}
+.st-k { color: var(--ios-label-secondary); }
+.st-v { font-weight: 600; color: var(--ios-label-primary); }
+.ub-inputs { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 180px; }
+.ub-field { display: flex; align-items: center; gap: 6px; flex: 1; }
+.ub-field-label { font-size: 12px; font-weight: 600; color: var(--ios-label-secondary); white-space: nowrap; }
+.ub-input-el { height: 30px; padding: 4px 9px; font-size: 12.5px; min-width: 120px; }
+.ub-group { display: flex; flex-direction: column; gap: 5px; }
+.ub-group-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ub-group-title { font-size: 12.5px; font-weight: 600; color: var(--ios-label-primary); white-space: nowrap; }
+.ub-group-desc { font-size: 11.5px; color: var(--ios-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ub-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.opt-card {
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--ios-separator-strong);
+  background: var(--ios-surface);
+  box-shadow: var(--shadow-card);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
+}
+.opt-card:hover:not(:disabled) {
+  border-color: rgba(0, 122, 255, 0.5);
+  background: #f8fbff;
+  box-shadow: 0 2px 6px rgba(0, 122, 255, 0.08);
+}
+.opt-card.selected {
+  border-color: var(--ios-accent);
+  background: rgba(0, 122, 255, 0.08);
+  box-shadow: 0 0 0 1px var(--ios-accent);
+}
+.opt-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.opt-label { font-size: 12.5px; font-weight: 600; color: var(--ios-label-primary); }
+.opt-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ios-separator-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.opt-card.selected .opt-check {
+  background: var(--ios-accent);
+  border-color: var(--ios-accent);
+  color: #ffffff;
+}
+.opt-detail {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ios-label-secondary);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mt-6 { margin-top: 6px; }
+.ub-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid var(--ios-separator); }
+.ub-progress { font-size: 11.5px; color: var(--ios-label-secondary); font-family: var(--font-mono); }
+.ub-submit-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.ub-actions { display: flex; flex-direction: column; border-top: 1px solid var(--ios-separator); padding-top: 6px; }
+.act-row + .act-row { border-top: 1px solid var(--ios-separator); }
+.act-main {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 8px 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  border-radius: 8px;
+}
+.act-main:hover:not(:disabled) { background: var(--ios-bg-grouped); }
+.act-texts { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.act-label { font-size: 13px; font-weight: 500; color: var(--ios-accent); }
+.act-detail { font-size: 12px; color: var(--ios-label-secondary); }
+.act-arrow { color: var(--ios-label-tertiary); flex-shrink: 0; }
+.act-free-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 2px;
+}
+.act-free-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ios-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.act-free-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+  background: var(--ios-bg-grouped);
+  border-color: var(--ios-separator-strong);
+}
+.act-free-input:focus {
+  background: var(--ios-surface);
+}
+.act-free-send {
+  height: 32px;
+  padding: 0 11px;
+  flex-shrink: 0;
+}
+</style>

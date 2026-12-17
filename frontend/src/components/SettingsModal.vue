@@ -1,0 +1,477 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { CheckCircle2, Radar, X } from 'lucide-vue-next'
+import { useSessionStore } from '../stores/useSessionStore'
+import { useSettingsStore } from '../stores/useSettingsStore'
+import { useTaskStore } from '../stores/useTaskStore'
+
+const emit = defineEmits<{ (e: 'close'): void }>()
+
+const settingsStore = useSettingsStore()
+const sessionStore = useSessionStore()
+const taskStore = useTaskStore()
+
+const activeTab = ref<'archive' | 'llm' | 'episode' | 'media' | 'tts'>('archive')
+const saving = ref(false)
+const testing = ref(false)
+const discovering = ref<'main' | 'compaction' | null>(null)
+const testResult = ref('')
+const compactionDiscoverMsg = ref('')
+const discoveredMainModels = ref<string[]>([])
+const discoveredCompactionModels = ref<string[]>([])
+const mainModelCaps = ref<Record<string, { supports_reasoning: boolean; levels: string[]; hint: string }>>({})
+const compactionModelCaps = ref<Record<string, { supports_reasoning: boolean; levels: string[]; hint: string }>>({})
+const diag = ref<Record<string, boolean>>({})
+
+const REASONING_LABELS: Record<string, string> = {
+  none: '关闭思考 (none)',
+  minimal: '极低 (minimal)',
+  low: '低 (low)',
+  medium: '中 (medium)',
+  high: '高 (high)',
+  xhigh: '极高 (xhigh)',
+}
+
+const DEFAULT_REASONING_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
+
+function getReasoningOptions(target: 'main' | 'compaction'): string[] {
+  const modelId = target === 'main' ? form.llm.model : form.compaction_llm.model
+  const caps = target === 'main' ? mainModelCaps.value : compactionModelCaps.value
+  const entry = caps[modelId]
+  if (entry?.levels?.length) return entry.levels
+  return DEFAULT_REASONING_LEVELS
+}
+
+function getReasoningCap(target: 'main' | 'compaction') {
+  const modelId = target === 'main' ? form.llm.model : form.compaction_llm.model
+  const caps = target === 'main' ? mainModelCaps.value : compactionModelCaps.value
+  return caps[modelId] || null
+}
+
+const form = reactive({
+  archive_root: '',
+  detect_external_changes: true,
+  debug_mode: false,
+  show_clear_history: false,
+  llm: { base_url: '', api_key: '', model: '', temperature: 0.8, max_tokens: 2048, timeout_sec: 120, reasoning_effort: '' },
+  compaction_llm: { enabled: false, base_url: '', api_key: '', model: '', temperature: 0.2, max_tokens: 2048, timeout_sec: 120, reasoning_effort: '' },
+  episode: { soft_turn_limit: 20, hard_turn_limit: 25, tail_turns: 3, handoff_mode: 'confirm', summary_max_volumes: 15 },
+  media: { enabled: false, provider_type: 'noop', endpoint: '', extraJson: '{}' },
+  tts: { enabled: false, auto_play: false, provider_type: 'noop', endpoint: '', voiceMapJson: '{}', extraJson: '{}' },
+})
+
+function handleKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') {
+    ev.preventDefault()
+    emit('close')
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', handleKeydown)
+  try {
+    const data = await settingsStore.loadSettings()
+    form.archive_root = data.archive_root || ''
+    form.detect_external_changes = Boolean(data.detect_external_changes)
+    form.debug_mode = Boolean(data.debug_mode)
+    form.show_clear_history = Boolean(data.show_clear_history)
+    Object.assign(form.llm, data.llm || {})
+    Object.assign(form.compaction_llm, data.compaction_llm || {})
+    Object.assign(form.episode, data.episode || {})
+    Object.assign(form.media, {
+      enabled: Boolean(data.media?.enabled),
+      provider_type: data.media?.provider_type || 'noop',
+      endpoint: data.media?.endpoint || '',
+      extraJson: JSON.stringify(data.media?.extra || {}, null, 2),
+    })
+    Object.assign(form.tts, {
+      enabled: Boolean(data.tts?.enabled),
+      auto_play: Boolean(data.tts?.auto_play),
+      provider_type: data.tts?.provider_type || 'noop',
+      endpoint: data.tts?.endpoint || '',
+      voiceMapJson: JSON.stringify(data.tts?.voice_map || {}, null, 2),
+      extraJson: JSON.stringify(data.tts?.extra || {}, null, 2),
+    })
+    diag.value = data.diagnostics || {}
+  } catch (err: any) {
+    taskStore.notify(err.message || '加载设置失败', 'error')
+  }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+})
+
+async function runDiscover(target: 'main' | 'compaction') {
+  discovering.value = target
+  if (target === 'main') testResult.value = ''
+  else compactionDiscoverMsg.value = ''
+
+  try {
+    const cfg = target === 'main' ? form.llm : form.compaction_llm
+    const res = await settingsStore.discoverModels(target, cfg.base_url, cfg.api_key)
+    if (res.resolved_base_url) {
+      cfg.base_url = res.resolved_base_url
+    }
+    if (target === 'main') {
+      discoveredMainModels.value = res.models
+      mainModelCaps.value = res.model_capabilities || {}
+      if (res.models.length && (!cfg.model || !res.models.includes(cfg.model))) {
+        cfg.model = res.models[0]
+      }
+      testResult.value = `${res.message} (${res.latency_ms}ms)`
+    } else {
+      discoveredCompactionModels.value = res.models
+      compactionModelCaps.value = res.model_capabilities || {}
+      if (res.models.length && (!cfg.model || !res.models.includes(cfg.model))) {
+        cfg.model = res.models[0]
+      }
+      compactionDiscoverMsg.value = `${res.message} (${res.latency_ms}ms)`
+    }
+  } catch (err: any) {
+    const msg = `探测失败：${err.message}`
+    if (target === 'main') testResult.value = msg
+    else compactionDiscoverMsg.value = msg
+  } finally {
+    discovering.value = null
+  }
+}
+
+async function runTest(target: 'main' | 'compaction') {
+  testing.value = true
+  testResult.value = ''
+  try {
+    const override = target === 'main' ? { ...form.llm } : { ...form.compaction_llm }
+    const res = await settingsStore.testLLM(target, override)
+    testResult.value = `${res.status === 'online' ? '正常' : '失败'} (${res.latency_ms ?? 0}ms) · ${res.message}`
+  } catch (err: any) {
+    testResult.value = `测试异常：${err.message}`
+  } finally {
+    testing.value = false
+  }
+}
+
+async function saveAll() {
+  saving.value = true
+  try {
+    const mediaExtra = JSON.parse(form.media.extraJson || '{}')
+    const ttsExtra = JSON.parse(form.tts.extraJson || '{}')
+    const voiceMap = JSON.parse(form.tts.voiceMapJson || '{}')
+    await settingsStore.saveSettings({
+      archive_root: form.archive_root.trim(),
+      detect_external_changes: form.detect_external_changes,
+      debug_mode: form.debug_mode,
+      show_clear_history: form.show_clear_history,
+      llm: { ...form.llm },
+      compaction_llm: { ...form.compaction_llm },
+      episode: { ...form.episode },
+      media: {
+        enabled: form.media.enabled,
+        provider_type: form.media.provider_type,
+        endpoint: form.media.endpoint,
+        extra: mediaExtra,
+      },
+      tts: {
+        enabled: form.tts.enabled,
+        auto_play: form.tts.auto_play,
+        provider_type: form.tts.provider_type,
+        endpoint: form.tts.endpoint,
+        voice_map: voiceMap,
+        extra: ttsExtra,
+      },
+    })
+    await sessionStore.refreshAllState()
+    taskStore.notify('设置已保存', 'info')
+    emit('close')
+  } catch (err: any) {
+    taskStore.notify(err.message || '保存失败（请检查 JSON 格式）', 'error')
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="drawer-backdrop">
+    <div class="settings-drawer" role="dialog" aria-modal="true" aria-label="系统设置">
+      <div class="ios-modal-header">
+        <h2>系统设置</h2>
+        <button class="ios-btn ios-btn-icon" title="关闭 (Esc)" aria-label="关闭" @click="emit('close')">
+          <X :size="16" :stroke-width="1.75" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div class="tab-strip">
+        <div class="ios-segmented">
+          <button :class="{ active: activeTab === 'archive' }" @click="activeTab = 'archive'">档案与安全</button>
+          <button :class="{ active: activeTab === 'llm' }" @click="activeTab = 'llm'">GM 大脑</button>
+          <button :class="{ active: activeTab === 'episode' }" @click="activeTab = 'episode'">分卷与压缩</button>
+          <button :class="{ active: activeTab === 'media' }" @click="activeTab = 'media'">出图/出片</button>
+          <button :class="{ active: activeTab === 'tts' }" @click="activeTab = 'tts'">配音服务</button>
+        </div>
+      </div>
+
+      <div class="ios-modal-body form-body">
+        <template v-if="activeTab === 'archive'">
+          <label class="field">
+            <span>档案根目录 (archive_root)</span>
+            <input v-model="form.archive_root" class="ios-input" placeholder="G:\jiuguan\斗罗世界" />
+          </label>
+          <label class="chk">
+            <input v-model="form.detect_external_changes" type="checkbox" />
+            <span>启用外部修改冲突检测（sha256 校验）</span>
+          </label>
+          <div class="sub-sep">调试工具</div>
+          <label class="chk">
+            <input v-model="form.debug_mode" type="checkbox" />
+            <span>启用 Debug 模式（在对话消息中查看模型原始响应）</span>
+          </label>
+          <label class="chk">
+            <input v-model="form.show_clear_history" type="checkbox" />
+            <span>显示「清空历史」按钮（顶部栏快捷清除全部历史，从 0 调试）</span>
+          </label>
+          <div class="diag-box ios-card">
+            <div class="diag-row" v-for="(ok, k) in diag" :key="k">
+              <span>{{ k }}</span>
+              <span :class="ok ? 'ok' : 'miss'">{{ ok ? '已就绪' : '未找到' }}</span>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="activeTab === 'llm'">
+          <label class="field">
+            <span>服务地址（支持直接填 IP:端口，如 127.0.0.1:11434）</span>
+            <div class="input-with-btn">
+              <input
+                v-model="form.llm.base_url"
+                class="ios-input"
+                placeholder="127.0.0.1:11434 或 https://api.openai.com/v1"
+              />
+              <button
+                class="ios-btn ios-btn-soft"
+                :disabled="discovering === 'main'"
+                @click="runDiscover('main')"
+              >
+                <Radar :size="14" :stroke-width="1.75" aria-hidden="true" />
+                <span>{{ discovering === 'main' ? '探测中…' : '自动探测模型' }}</span>
+              </button>
+            </div>
+          </label>
+          <div class="row">
+            <label class="field"><span>API Key（本地服务可留空）</span><input v-model="form.llm.api_key" type="password" class="ios-input" /></label>
+            <label class="field">
+              <span>Model</span>
+              <select v-if="discoveredMainModels.length" v-model="form.llm.model" class="ios-select">
+                <option v-for="m in discoveredMainModels" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <input v-else v-model="form.llm.model" class="ios-input" placeholder="点击上方自动探测或手动填写" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="field"><span>Temperature</span><input v-model.number="form.llm.temperature" type="number" step="0.05" class="ios-input" /></label>
+            <label class="field"><span>Max Tokens</span><input v-model.number="form.llm.max_tokens" type="number" class="ios-input" /></label>
+            <label class="field"><span>Timeout (s)</span><input v-model.number="form.llm.timeout_sec" type="number" class="ios-input" /></label>
+          </div>
+          <label class="field">
+            <span class="field-label-row">
+              <span>思考强度 (reasoning_effort)</span>
+              <span
+                v-if="getReasoningCap('main')"
+                class="cap-badge"
+                :class="getReasoningCap('main')?.supports_reasoning ? 'supported' : 'neutral'"
+              >
+                {{ getReasoningCap('main')?.hint }}
+              </span>
+            </span>
+            <select v-model="form.llm.reasoning_effort" class="ios-select">
+              <option value="">默认（跟随模型，不传参数）</option>
+              <option v-for="lv in getReasoningOptions('main')" :key="lv" :value="lv">
+                {{ REASONING_LABELS[lv] || lv }}
+              </option>
+            </select>
+          </label>
+          <div class="test-bar">
+            <button class="ios-btn" :disabled="testing" @click="runTest('main')">
+              <CheckCircle2 :size="14" :stroke-width="1.75" aria-hidden="true" /><span>测试主模型连通性</span>
+            </button>
+            <span v-if="testResult" class="test-msg">{{ testResult }}</span>
+          </div>
+
+          <div class="sub-sep">可选独立结卷摘要模型</div>
+          <label class="chk"><input v-model="form.compaction_llm.enabled" type="checkbox" /><span>启用独立摘要模型</span></label>
+          <template v-if="form.compaction_llm.enabled">
+            <label class="field">
+              <span>摘要服务地址（支持 IP:端口）</span>
+              <div class="input-with-btn">
+                <input v-model="form.compaction_llm.base_url" class="ios-input" placeholder="127.0.0.1:11434" />
+                <button
+                  class="ios-btn ios-btn-soft"
+                  :disabled="discovering === 'compaction'"
+                  @click="runDiscover('compaction')"
+                >
+                  <Radar :size="14" :stroke-width="1.75" aria-hidden="true" />
+                  <span>{{ discovering === 'compaction' ? '探测中…' : '自动探测模型' }}</span>
+                </button>
+              </div>
+            </label>
+            <div class="row">
+              <label class="field"><span>摘要 API Key</span><input v-model="form.compaction_llm.api_key" type="password" class="ios-input" /></label>
+              <label class="field">
+                <span>摘要 Model</span>
+                <select v-if="discoveredCompactionModels.length" v-model="form.compaction_llm.model" class="ios-select">
+                  <option v-for="m in discoveredCompactionModels" :key="m" :value="m">{{ m }}</option>
+                </select>
+                <input v-else v-model="form.compaction_llm.model" class="ios-input" />
+              </label>
+            </div>
+            <label class="field">
+              <span class="field-label-row">
+                <span>摘要模型思考强度</span>
+                <span
+                  v-if="getReasoningCap('compaction')"
+                  class="cap-badge"
+                  :class="getReasoningCap('compaction')?.supports_reasoning ? 'supported' : 'neutral'"
+                >
+                  {{ getReasoningCap('compaction')?.hint }}
+                </span>
+              </span>
+              <select v-model="form.compaction_llm.reasoning_effort" class="ios-select">
+                <option value="">默认（跟随模型，不传参数）</option>
+                <option v-for="lv in getReasoningOptions('compaction')" :key="lv" :value="lv">
+                  {{ REASONING_LABELS[lv] || lv }}
+                </option>
+              </select>
+            </label>
+            <span v-if="compactionDiscoverMsg" class="test-msg">{{ compactionDiscoverMsg }}</span>
+          </template>
+        </template>
+
+        <template v-else-if="activeTab === 'episode'">
+          <div class="row">
+            <label class="field"><span>软窗口轮数</span><input v-model.number="form.episode.soft_turn_limit" type="number" min="5" class="ios-input" /></label>
+            <label class="field"><span>硬上限轮数</span><input v-model.number="form.episode.hard_turn_limit" type="number" min="6" class="ios-input" /></label>
+          </div>
+          <div class="row">
+            <label class="field"><span>衔接尾巴轮数</span><input v-model.number="form.episode.tail_turns" type="number" min="1" max="6" class="ios-input" /></label>
+            <label class="field">
+              <span>结卷确认模式</span>
+              <select v-model="form.episode.handoff_mode" class="ios-select">
+                <option value="confirm">弹窗确认微调 (confirm)</option>
+                <option value="auto">静默自动切换 (auto)</option>
+              </select>
+            </label>
+          </div>
+          <label class="field"><span>卷纲归并提醒阈值（卷数）</span><input v-model.number="form.episode.summary_max_volumes" type="number" min="5" class="ios-input" /></label>
+        </template>
+
+        <template v-else-if="activeTab === 'media'">
+          <label class="chk"><input v-model="form.media.enabled" type="checkbox" /><span>启用出图/出片服务（预留插槽）</span></label>
+          <div class="row">
+            <label class="field">
+              <span>适配器类型</span>
+              <select v-model="form.media.provider_type" class="ios-select">
+                <option value="noop">未配置 (NoOpMediaProvider)</option>
+              </select>
+            </label>
+            <label class="field"><span>服务端点</span><input v-model="form.media.endpoint" class="ios-input" /></label>
+          </div>
+          <label class="field"><span>扩展 JSON 配置</span><textarea v-model="form.media.extraJson" rows="4" class="ios-textarea mono" /></label>
+        </template>
+
+        <template v-else>
+          <div class="row">
+            <label class="chk"><input v-model="form.tts.enabled" type="checkbox" /><span>启用配音服务（预留插槽）</span></label>
+            <label class="chk"><input v-model="form.tts.auto_play" type="checkbox" /><span>自动朗读对白</span></label>
+          </div>
+          <div class="row">
+            <label class="field">
+              <span>适配器类型</span>
+              <select v-model="form.tts.provider_type" class="ios-select">
+                <option value="noop">未配置 (NoOpTTSProvider)</option>
+              </select>
+            </label>
+            <label class="field"><span>服务端点</span><input v-model="form.tts.endpoint" class="ios-input" /></label>
+          </div>
+          <label class="field"><span>角色声线映射 JSON</span><textarea v-model="form.tts.voiceMapJson" rows="3" class="ios-textarea mono" /></label>
+          <label class="field"><span>扩展 JSON 配置</span><textarea v-model="form.tts.extraJson" rows="3" class="ios-textarea mono" /></label>
+        </template>
+      </div>
+
+      <div class="ios-modal-footer drawer-footer">
+        <span class="esc-hint">按 Esc 或点击关闭按钮退出</span>
+        <div class="footer-btns">
+          <button class="ios-btn" @click="emit('close')">关闭</button>
+          <button class="ios-btn ios-btn-primary" :disabled="saving" @click="saveAll">
+            {{ saving ? '保存中…' : '保存设置' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+.settings-drawer {
+  width: min(560px, 94vw);
+  height: 100vh;
+  max-height: 100vh;
+  background: var(--ios-bg-elevated, #ffffff);
+  border-left: 1px solid var(--ios-separator);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: drawer-slide-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes drawer-slide-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0.85;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+.drawer-footer {
+  justify-content: space-between;
+  align-items: center;
+}
+.esc-hint {
+  font-size: 11px;
+  color: var(--ios-label-secondary);
+}
+.footer-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tab-strip { padding: 10px 16px; border-bottom: 1px solid var(--ios-separator); background: var(--ios-bg-grouped); overflow-x: auto; }
+.form-body { display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; gap: 10px; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ios-label-secondary); flex: 1; }
+.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.diag-box { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--ios-bg-grouped); }
+.diag-row { display: flex; justify-content: space-between; font-size: 12px; font-family: var(--font-mono); }
+.ok { color: var(--ios-green); font-weight: 600; }
+.miss { color: var(--ios-label-secondary); }
+.test-bar { display: flex; align-items: center; gap: 10px; }
+.input-with-btn { display: flex; align-items: center; gap: 8px; }
+.test-msg { font-size: 12px; color: var(--ios-label-secondary); }
+.sub-sep { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--ios-separator); font-size: 12px; font-weight: 600; color: var(--ios-label-secondary); }
+.field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cap-badge { font-size: 11px; padding: 1px 7px; border-radius: var(--radius-pill); font-weight: 500; }
+.cap-badge.supported { background: var(--ios-green-soft); color: var(--ios-green); }
+.cap-badge.neutral { background: var(--ios-fill-secondary); color: var(--ios-label-secondary); }
+.mono { font-family: var(--font-mono); font-size: 12px; }
+</style>

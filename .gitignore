@@ -1,0 +1,10 @@
+node_modules/
+frontend/dist/
+backend/.venv/
+backend/__pycache__/
+backend/app/__pycache__/
+backend/*.egg-info/
+backend/.local_settings.json
+.pytest_cache/
+*.pyc
+设定集/
