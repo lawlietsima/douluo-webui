@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   ArrowUp,
   Bug,
   Clock,
   Copy,
+  Download,
   Film,
   Image as ImageIcon,
+  Loader2,
   MapPin,
   Moon,
   Pencil,
@@ -21,6 +23,7 @@ import {
   Volume2,
   Wind,
   X,
+  ZoomIn,
 } from 'lucide-vue-next'
 import { useArchiveStore } from '../stores/useArchiveStore'
 import { useSessionStore } from '../stores/useSessionStore'
@@ -44,6 +47,7 @@ const taskStore = useTaskStore()
 
 const { save } = storeToRefs(archiveStore)
 const { debugMode } = storeToRefs(settingsStore)
+const { pendingMediaMap } = storeToRefs(taskStore)
 const {
   active,
   messages,
@@ -59,9 +63,11 @@ const {
 
 const scrollEl = ref<HTMLElement | null>(null)
 const inspectMenuOpen = ref(false)
+const cmdMenuOpen = ref(false)
 const editingMsgId = ref<string | null>(null)
 const editingText = ref('')
 const expandedRawIds = ref<Record<string, boolean>>({})
+const lightboxUrl = ref('')
 
 function toggleRawResponse(msgId: string) {
   expandedRawIds.value[msgId] = !expandedRawIds.value[msgId]
@@ -152,6 +158,7 @@ async function onScroll() {
   if (!el) return
   const distToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
   pinnedToBottom = distToBottom < 120
+  syncActiveTurnFromScroll()
   if (
     !suppressLoadOlder &&
     el.scrollTop < 48 &&
@@ -215,7 +222,7 @@ async function handleSaveQuick() {
 async function handleMedia(kind: 'scene' | 'short_video') {
   const chars = save.value?.present_characters || []
   const lastAsst = [...messages.value].reverse().find((m) => m.role === 'assistant')
-  await taskStore.triggerMedia(kind, chars, lastAsst?.content.slice(0, 140) || '')
+  await taskStore.triggerMedia(kind, chars, lastAsst?.content.slice(0, 140) || '', lastAsst?.msg_id)
 }
 
 function formatPatchSummary(patch: Record<string, any>, hasSceneHeader = false): string[] {
@@ -371,11 +378,230 @@ function speakerAccent(speaker: string | null | undefined): string {
 function speakLine(speaker: string | null | undefined, text: string, emotion?: string | null) {
   taskStore.speakDialogue(speaker || '角色', text, emotion)
 }
+
+interface NavTurnItem {
+  id: string
+  targetMsgId: string
+  title: string
+  body: string
+  timeLabel: string
+}
+
+function cleanSnippet(raw: string, maxLen = 96): string {
+  const s = (raw || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*`_\[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (s.length <= maxLen) return s
+  return `${s.slice(0, maxLen).trim()}…`
+}
+
+function formatMsgClock(iso?: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+const navTurns = computed<NavTurnItem[]>(() => {
+  const allMsgs: ChatMessage[] = [
+    ...archivedEpisodes.value.flatMap((ep) => ep.messages),
+    ...messages.value,
+  ]
+  const items: NavTurnItem[] = []
+  let i = 0
+  while (i < allMsgs.length) {
+    const cur = allMsgs[i]
+    if (cur.role === 'user') {
+      const next = allMsgs[i + 1]
+      const hasReply = next && next.role !== 'user'
+      const bodySrc = hasReply ? next.content : ''
+      const clock =
+        (hasReply && next.scene_header?.clock) ||
+        formatMsgClock(cur.created_at) ||
+        formatMsgClock(hasReply ? next.created_at : undefined)
+      items.push({
+        id: cur.msg_id,
+        targetMsgId: cur.msg_id,
+        title: cleanSnippet(cur.content, 48) || '行动指令',
+        body: cleanSnippet(bodySrc, 96),
+        timeLabel: clock,
+      })
+      i += hasReply ? 2 : 1
+    } else {
+      const hdr = cur.scene_header
+      const fallbackTitle = hdr?.location
+        ? `${hdr.time || '剧情'} · ${hdr.location}`
+        : cur.role === 'system'
+          ? '系统指令'
+          : '开篇剧情'
+      items.push({
+        id: cur.msg_id,
+        targetMsgId: cur.msg_id,
+        title: fallbackTitle,
+        body: cleanSnippet(cur.content, 96),
+        timeLabel: hdr?.clock || formatMsgClock(cur.created_at),
+      })
+      i += 1
+    }
+  }
+  return items
+})
+
+const activeTurnId = ref<string>('')
+const hoveredTurnId = ref<string | null>(null)
+
+function syncActiveTurnFromScroll() {
+  const el = scrollEl.value
+  if (!el || !navTurns.value.length) return
+  const streamRect = el.getBoundingClientRect()
+  const anchorY = streamRect.top + streamRect.height * 0.38
+  let current = navTurns.value[0].id
+  for (const turn of navTurns.value) {
+    const node = el.querySelector(`[data-msg-id="${turn.targetMsgId}"]`) as HTMLElement | null
+    if (!node) continue
+    if (node.getBoundingClientRect().top <= anchorY) {
+      current = turn.id
+    } else {
+      break
+    }
+  }
+  activeTurnId.value = current
+}
+
+function jumpToTurn(targetMsgId: string) {
+  const el = scrollEl.value
+  if (!el) return
+  const node = el.querySelector(`[data-msg-id="${targetMsgId}"]`) as HTMLElement | null
+  if (!node) return
+  pinnedToBottom = false
+  activeTurnId.value = targetMsgId
+  node.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+watch(
+  () => navTurns.value.length,
+  async () => {
+    await nextTick()
+    if (!activeTurnId.value && navTurns.value.length) {
+      activeTurnId.value = navTurns.value[navTurns.value.length - 1].id
+    }
+    syncActiveTurnFromScroll()
+  },
+  { immediate: true },
+)
+
+const selectionMenu = ref<{
+  visible: boolean
+  x: number
+  y: number
+  placement: 'top' | 'bottom'
+  text: string
+  msgId?: string
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  placement: 'top',
+  text: '',
+  msgId: undefined,
+})
+
+function hideSelectionMenu() {
+  if (selectionMenu.value.visible) {
+    selectionMenu.value = { ...selectionMenu.value, visible: false, text: '' }
+  }
+}
+
+function updateSelectionMenu() {
+  const sel = window.getSelection()
+  const stream = scrollEl.value
+  if (!sel || sel.isCollapsed || !stream || sel.rangeCount === 0) {
+    hideSelectionMenu()
+    return
+  }
+  const text = sel.toString().trim()
+  if (!text) {
+    hideSelectionMenu()
+    return
+  }
+  const range = sel.getRangeAt(0)
+  const ancestor = range.commonAncestorContainer
+  const el = ancestor.nodeType === Node.TEXT_NODE ? ancestor.parentElement : (ancestor as HTMLElement | null)
+  if (!el || !stream.contains(el) || el.closest('input, textarea, .composer-area')) {
+    hideSelectionMenu()
+    return
+  }
+  const rect = range.getBoundingClientRect()
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    hideSelectionMenu()
+    return
+  }
+  const msgNode = el.closest('[data-msg-id]') as HTMLElement | null
+  const fallbackAsst = [...messages.value].reverse().find((m) => m.role === 'assistant')?.msg_id
+  const msgId = msgNode?.dataset.msgId || fallbackAsst
+
+  const centerX = Math.min(Math.max(rect.left + rect.width / 2, 92), window.innerWidth - 92)
+  const showBelow = rect.top < 78
+  const posY = showBelow ? rect.bottom + 8 : rect.top - 8
+  selectionMenu.value = {
+    visible: true,
+    x: centerX,
+    y: posY,
+    placement: showBelow ? 'bottom' : 'top',
+    text,
+    msgId,
+  }
+}
+
+function handleGlobalPointerDown(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  if (target?.closest('.selection-menu')) return
+  hideSelectionMenu()
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleGlobalPointerDown)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('mousedown', handleGlobalPointerDown)
+})
+
+async function triggerSelectionImage() {
+  const promptText = selectionMenu.value.text.trim()
+  const targetMsgId = selectionMenu.value.msgId
+  hideSelectionMenu()
+  window.getSelection()?.removeAllRanges()
+  if (!promptText) return
+  await taskStore.triggerMedia('scene', [], '', targetMsgId, promptText)
+}
+
+async function copySelectedText() {
+  const text = selectionMenu.value.text
+  hideSelectionMenu()
+  window.getSelection()?.removeAllRanges()
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    taskStore.notify('已复制选中文本', 'info')
+  } catch {
+    taskStore.notify('复制失败，请手动复制', 'warning')
+  }
+}
 </script>
 
 <template>
   <main class="chat-pane">
-    <div ref="scrollEl" class="chat-stream" @scroll="onScroll">
+    <div class="chat-stream-wrap">
+    <div
+      ref="scrollEl"
+      class="chat-stream"
+      @scroll="onScroll"
+      @mouseup="updateSelectionMenu"
+      @keyup="updateSelectionMenu"
+    >
       <div v-if="(active?.episode || 1) > 1 && archivedEpisodes.every((e) => e.episode > 1)" class="load-older-bar">
         <button class="ios-btn" :disabled="loadingOlder" @click="sessionStore.loadPreviousEpisode()">
           <ArrowUp :size="13" :stroke-width="1.75" aria-hidden="true" />
@@ -388,6 +614,7 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
         <article
           v-for="msg in epBlock.messages"
           :key="msg.msg_id"
+          :data-msg-id="msg.msg_id"
           class="msg-block archived"
           :class="[`role-${msg.role}`, `ch-${msg.channel}`]"
         >
@@ -524,6 +751,7 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
       <article
         v-for="(msg, msgIdx) in messages"
         :key="msg.msg_id"
+        :data-msg-id="msg.msg_id"
         class="msg-block"
         :class="[`role-${msg.role}`, `ch-${msg.channel}`]"
       >
@@ -692,14 +920,29 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
               </span>
             </div>
 
-            <!-- Reserved Media Attachments -->
+            <!-- Reserved Media Attachments & In-Chat Loading -->
+            <div v-if="pendingMediaMap[msg.msg_id]" class="media-loading-card">
+              <Loader2 :size="16" class="spin-icon" aria-hidden="true" />
+              <span>{{ pendingMediaMap[msg.msg_id] }}</span>
+            </div>
             <div v-for="(att, i) in msg.media_attachments || []" :key="i" class="media-slot">
-              <img
+              <button
                 v-if="att.status === 'done' && att.asset_url && !String(att.mime_type).startsWith('video')"
-                :src="att.asset_url"
-                class="media-img"
-                alt="剧情媒体"
-              />
+                type="button"
+                class="media-thumb-btn"
+                title="点击放大查看"
+                @click="lightboxUrl = att.asset_url"
+              >
+                <img
+                  :src="att.asset_url"
+                  class="media-img"
+                  alt="剧情媒体"
+                />
+                <span class="media-zoom-pill">
+                  <ZoomIn :size="12" aria-hidden="true" />
+                  <span>点击放大</span>
+                </span>
+              </button>
               <video
                 v-else-if="att.status === 'done' && att.asset_url"
                 :src="att.asset_url"
@@ -758,6 +1001,61 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
       </article>
     </div>
 
+    <!-- Turn Quick-Navigation Dot Rail -->
+    <nav
+      v-if="navTurns.length >= 2"
+      class="turn-nav-rail"
+      aria-label="对话轮次快速定位"
+      @mouseleave="hoveredTurnId = null"
+    >
+      <div
+        v-for="(turn, idx) in navTurns"
+        :key="turn.id"
+        class="turn-nav-item"
+        @mouseenter="hoveredTurnId = turn.id"
+      >
+        <button
+          type="button"
+          class="turn-dot-btn"
+          :class="{ active: activeTurnId === turn.id, hovered: hoveredTurnId === turn.id }"
+          :aria-label="`跳转到第 ${idx + 1} 轮：${turn.title}`"
+          @click="jumpToTurn(turn.targetMsgId)"
+        >
+          <span class="turn-dot" />
+        </button>
+
+        <div v-if="hoveredTurnId === turn.id" class="turn-hover-card" role="tooltip">
+          <div class="thc-title">{{ turn.title }}</div>
+          <div v-if="turn.body" class="thc-body">{{ turn.body }}</div>
+          <div class="thc-footer">
+            <span>{{ idx + 1 }} / {{ navTurns.length }}</span>
+            <span v-if="turn.timeLabel">{{ turn.timeLabel }}</span>
+          </div>
+        </div>
+      </div>
+    </nav>
+    </div>
+
+    <!-- Selection Floating Menu -->
+    <div
+      v-if="selectionMenu.visible"
+      class="selection-menu"
+      :class="`place-${selectionMenu.placement}`"
+      :style="{ left: `${selectionMenu.x}px`, top: `${selectionMenu.y}px` }"
+      role="toolbar"
+      aria-label="选中文本操作"
+    >
+      <button type="button" class="sel-btn primary" @click="triggerSelectionImage">
+        <ImageIcon :size="13" :stroke-width="2" aria-hidden="true" />
+        <span>出图</span>
+      </button>
+      <span class="sel-divider" aria-hidden="true" />
+      <button type="button" class="sel-btn" @click="copySelectedText">
+        <Copy :size="13" :stroke-width="1.8" aria-hidden="true" />
+        <span>复制</span>
+      </button>
+    </div>
+
     <!-- Quick Commands + Composer -->
     <footer class="composer-area">
       <!-- Recalled Snippets Bar -->
@@ -768,46 +1066,6 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
             <X :size="11" :stroke-width="2" aria-hidden="true" />
           </button>
         </span>
-      </div>
-
-      <!-- 12 Quick Command Pills -->
-      <div class="quick-bar">
-        <button class="q-pill" @click="sessionStore.runLocalCommand('面板')">面板</button>
-        <button class="q-pill" @click="sessionStore.runLocalCommand('局势')">局势</button>
-        <button class="q-pill" @click="sessionStore.runLocalCommand('情缘')">情缘</button>
-        <div class="inspect-wrap">
-          <button class="q-pill" @click="inspectMenuOpen = !inspectMenuOpen">查看</button>
-          <div v-if="inspectMenuOpen" class="inspect-popover ios-card">
-            <button
-              v-for="ch in save?.present_characters || []"
-              :key="ch"
-              class="pop-item"
-              @click="
-                inspectMenuOpen = false;
-                sessionStore.runLocalCommand('查看', ch)
-              "
-            >
-              {{ ch }}
-            </button>
-            <span v-if="!(save?.present_characters?.length)" class="pop-empty">无在场角色</span>
-          </div>
-        </div>
-        <button class="q-pill" @click="sessionStore.runLocalCommand('尺度')">尺度</button>
-        <button class="q-pill" @click="sessionStore.runLocalCommand('查衣柜')">查衣柜</button>
-        <button class="q-pill" @click="sessionStore.runLocalCommand('帮助')">帮助</button>
-        <span class="q-sep" />
-        <button class="q-pill" @click="handleSaveQuick">存档</button>
-        <button class="q-pill" @click="emit('open-slots')">读档</button>
-        <span class="q-sep" />
-        <button class="q-pill" @click="draftInput = '换衣 '">换衣</button>
-        <button class="q-pill" @click="handleMedia('scene')">
-          <ImageIcon :size="12" :stroke-width="1.75" aria-hidden="true" />
-          <span>出图</span>
-        </button>
-        <button class="q-pill" @click="handleMedia('short_video')">
-          <Film :size="12" :stroke-width="1.75" aria-hidden="true" />
-          <span>出片</span>
-        </button>
       </div>
 
       <!-- Input Box -->
@@ -829,6 +1087,41 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
               <input v-model="oocEphemeral" type="checkbox" />
               <span>阅后即焚</span>
             </label>
+            <div class="cmd-menu-wrap">
+              <button type="button" class="q-pill" @click="cmdMenuOpen = !cmdMenuOpen">
+                <span>快捷指令 ▾</span>
+              </button>
+              <div v-if="cmdMenuOpen" class="cmd-popover ios-card">
+                <div class="cmd-pop-grid">
+                  <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('面板')">面板</button>
+                  <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('局势')">局势</button>
+                  <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('情缘')">情缘</button>
+                  <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('尺度')">尺度</button>
+                  <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('查衣柜')">查衣柜</button>
+                  <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('帮助')">帮助</button>
+                </div>
+                <div v-if="save?.present_characters?.length" class="cmd-pop-sep">查看在场角色</div>
+                <div v-if="save?.present_characters?.length" class="cmd-pop-grid">
+                  <button
+                    v-for="ch in save.present_characters"
+                    :key="ch"
+                    class="pop-item"
+                    @click="cmdMenuOpen = false; sessionStore.runLocalCommand('查看', ch)"
+                  >
+                    {{ ch }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="q-pill" @click="draftInput = '换衣 '">换衣</button>
+            <button type="button" class="q-pill" @click="handleMedia('scene')">
+              <ImageIcon :size="12" :stroke-width="1.75" aria-hidden="true" />
+              <span>出图</span>
+            </button>
+            <button type="button" class="q-pill" @click="handleMedia('short_video')">
+              <Film :size="12" :stroke-width="1.75" aria-hidden="true" />
+              <span>出片</span>
+            </button>
           </div>
 
           <button
@@ -851,6 +1144,23 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
         </div>
       </div>
     </footer>
+
+    <!-- Lightbox Modal -->
+    <div v-if="lightboxUrl" class="lightbox-backdrop" @click.self="lightboxUrl = ''">
+      <div class="lightbox-content">
+        <div class="lightbox-toolbar">
+          <a :href="lightboxUrl" download class="lb-btn primary">
+            <Download :size="14" aria-hidden="true" />
+            <span>下载原图</span>
+          </a>
+          <button type="button" class="lb-btn" @click="lightboxUrl = ''">
+            <X :size="14" aria-hidden="true" />
+            <span>关闭</span>
+          </button>
+        </div>
+        <img :src="lightboxUrl" class="lightbox-img" alt="高清大图预览" />
+      </div>
+    </div>
   </main>
 </template>
 
@@ -861,18 +1171,178 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--ios-surface);
+  background: var(--ios-bg-grouped);
   min-width: 0;
+}
+.chat-stream-wrap {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .chat-stream {
   flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 16px 22px 24px;
+  padding: 24px 32px 24px 40px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 20px;
+}
+.turn-nav-rail {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-height: 72%;
+  padding: 6px 2px;
+}
+.turn-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.turn-dot-btn {
+  width: 18px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.turn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ios-label-tertiary);
+  opacity: 0.45;
+  transition: transform var(--transition-fast), background var(--transition-fast), opacity var(--transition-fast);
+}
+.turn-dot-btn:hover .turn-dot,
+.turn-dot-btn.hovered .turn-dot {
+  opacity: 0.9;
+  transform: scale(1.35);
+  background: var(--ios-label-secondary);
+}
+.turn-dot-btn.active .turn-dot {
+  width: 8px;
+  height: 8px;
+  opacity: 1;
+  background: var(--ios-label-primary);
+}
+.turn-hover-card {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 300px;
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 30;
+}
+.thc-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ios-label-primary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thc-body {
+  font-size: 12.5px;
+  color: var(--ios-label-secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--ios-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+@media (max-width: 640px) {
+  .turn-nav-rail {
+    display: none;
+  }
+}
+.selection-menu {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+  box-shadow: var(--shadow-float);
+}
+.selection-menu.place-top {
+  transform: translate(-50%, -100%);
+}
+.selection-menu.place-bottom {
+  transform: translate(-50%, 0);
+}
+.sel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.sel-btn:hover {
+  background: var(--ios-fill-hover);
+}
+.sel-btn.primary {
+  color: var(--ios-accent);
+}
+.sel-btn.primary:hover {
+  background: var(--ios-accent-soft);
+}
+.sel-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--ios-separator);
+}
+.chat-stream > * {
+  width: 100%;
+  max-width: 820px;
+  margin-left: auto;
+  margin-right: auto;
 }
 .load-older-bar {
   display: flex;
@@ -951,12 +1421,14 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
 }
 .user-bubble {
   max-width: 78%;
-  background: var(--ios-accent);
-  color: var(--ios-on-accent);
+  background: var(--user-bubble-bg);
+  border: 1px solid var(--user-bubble-border);
+  color: var(--user-bubble-text);
   padding: 10px 14px;
-  border-radius: 16px 16px 4px 16px;
+  border-radius: 14px 14px 4px 14px;
   white-space: pre-wrap;
   word-break: break-word;
+  box-shadow: var(--shadow-card);
 }
 .ch-badge {
   display: inline-block;
@@ -964,15 +1436,29 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--ch-badge-bg);
+  color: var(--ch-badge-text);
   margin-right: 6px;
 }
 .asst-card {
-  background: var(--ios-bg-grouped);
+  background: var(--ios-surface);
   border: 1px solid var(--ios-separator);
-  border-radius: 16px 16px 16px 4px;
-  padding: 14px 16px;
-  max-width: 92%;
+  border-radius: 16px;
+  padding: 22px 26px;
+  max-width: 100%;
+  box-shadow: var(--shadow-card);
+}
+.asst-card :deep(.md-body) {
+  font-size: 15.5px;
+  line-height: 1.85;
+  letter-spacing: 0.015em;
+  color: var(--ios-label-primary);
+}
+.asst-card :deep(.md-body p) {
+  margin: 0 0 12px;
+}
+.asst-card :deep(.md-body p:last-child) {
+  margin-bottom: 0;
 }
 .typing-pill {
   display: inline-flex;
@@ -1026,20 +1512,19 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
   40% { opacity: 1; transform: scale(1); }
 }
 .scene-header-banner {
-  --sh-accent: #007aff;
-  --sh-tint: rgba(0, 122, 255, 0.08);
-  --sh-wash: rgba(0, 122, 255, 0.04);
+  --sh-accent: var(--ios-accent);
+  --sh-tint: var(--ios-accent-soft);
+  --sh-wash: var(--ios-accent-soft);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
   margin-bottom: 12px;
   padding: 8px 12px;
-  border-radius: 11px;
-  background: linear-gradient(90deg, var(--sh-wash) 0%, var(--ios-surface) 58%);
+  border-radius: 10px;
+  background: var(--scene-banner-bg);
   border: 1px solid var(--ios-separator);
   border-left: 3px solid var(--sh-accent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 .scene-header-banner.tone-sunrise {
   --sh-accent: #ea580c;
@@ -1128,17 +1613,17 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
   white-space: nowrap;
 }
 .seg-item + .seg-item {
-  margin-top: 6px;
+  margin-top: 12px;
 }
 .dialogue-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px 5px 10px;
-  border-left: 2.5px solid var(--spk-color, var(--ios-accent));
-  border-radius: 0 8px 8px 0;
-  background: rgba(120, 120, 128, 0.05);
+  padding: 8px 10px 8px 12px;
+  border-left: 3px solid var(--spk-color, var(--ios-accent));
+  border-radius: 0 10px 10px 0;
+  background: rgba(120, 120, 128, 0.055);
   transition: background var(--transition-fast);
 }
 .dialogue-row:hover {
@@ -1147,8 +1632,9 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
 .dialogue-content {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
   color: var(--ios-label-primary);
 }
 .speaker-badge {
@@ -1204,17 +1690,162 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
   border: 1px solid var(--ios-separator);
   color: var(--ios-label-secondary);
 }
+.media-loading-card {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(212, 168, 79, 0.1);
+  border: 1px solid rgba(212, 168, 79, 0.28);
+  color: var(--ios-accent);
+  font-size: 12.5px;
+}
+.spin-icon {
+  animation: spinRotate 1s linear infinite;
+}
+@keyframes spinRotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 .media-slot {
   margin-top: 10px;
 }
-.media-img,
+.media-thumb-btn {
+  position: relative;
+  display: inline-block;
+  padding: 0;
+  border: 1px solid var(--ios-separator-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0b0e15;
+  cursor: zoom-in;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+.media-thumb-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--ios-accent);
+}
+.media-img {
+  display: block;
+  max-width: 240px;
+  max-height: 200px;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+}
+.media-zoom-pill {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  background: rgba(11, 14, 21, 0.78);
+  border: 1px solid rgba(212, 168, 79, 0.35);
+  color: #ece9e2;
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+.media-thumb-btn:hover .media-zoom-pill {
+  opacity: 1;
+}
 .media-video {
-  max-width: 100%;
+  max-width: 320px;
   border-radius: var(--radius-md);
 }
 .media-disabled {
   font-size: 12px;
   color: var(--ios-label-secondary);
+}
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(4, 6, 12, 0.88);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.lightbox-content {
+  max-width: 92vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-end;
+}
+.lightbox-toolbar {
+  display: flex;
+  gap: 8px;
+}
+.lb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(8px);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--transition-fast), filter var(--transition-fast);
+}
+.lb-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+.lb-btn.primary {
+  background: var(--ios-accent);
+  border-color: transparent;
+}
+.lb-btn.primary:hover {
+  background: var(--ios-accent);
+  filter: brightness(1.08);
+}
+.lightbox-img {
+  max-width: 90vw;
+  max-height: 82vh;
+  border-radius: 12px;
+  border: 1px solid var(--ios-separator-strong);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+  object-fit: contain;
+}
+.cmd-menu-wrap {
+  position: relative;
+}
+.cmd-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 240px;
+  padding: 8px;
+  z-index: 40;
+  box-shadow: var(--shadow-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmd-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.cmd-pop-sep {
+  font-size: 11px;
+  color: var(--ios-label-secondary);
+  padding-top: 4px;
+  border-top: 1px solid var(--ios-separator);
 }
 .asst-footer {
   margin-top: 10px;
@@ -1297,12 +1928,22 @@ function speakLine(speaker: string | null | undefined, text: string, emotion?: s
 }
 .composer-area {
   flex-shrink: 0;
-  padding: 10px 18px 14px;
-  border-top: 1px solid var(--ios-separator);
-  background: var(--ios-surface);
+  padding: 8px 32px 18px;
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.composer-card {
+  border-radius: 16px !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.06) !important;
+  border: 1px solid var(--ios-separator-strong) !important;
+}
+.composer-area > * {
+  width: 100%;
+  max-width: 820px;
+  margin-left: auto;
+  margin-right: auto;
 }
 .recall-bar {
   display: flex;

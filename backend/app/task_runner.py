@@ -92,3 +92,18 @@ class TaskRunner:
             if handle and not handle.done():
                 handle.cancel()
         return info
+
+    def clear(self, *, cancel_running: bool = True) -> int:
+        """Clear all recorded tasks and optionally cancel any queued/running handles."""
+        count = len(self._tasks)
+        if cancel_running:
+            for tid, info in list(self._tasks.items()):
+                if info.status in ("queued", "running"):
+                    info.status = "cancelled"
+                    info.updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+                handle = self._handles.get(tid)
+                if handle and not handle.done():
+                    handle.cancel()
+        self._tasks.clear()
+        self._handles.clear()
+        return count

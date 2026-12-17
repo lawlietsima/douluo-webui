@@ -1,6 +1,7 @@
 :root {
   --ios-bg-grouped: #f2f2f7;
   --ios-surface: #ffffff;
+  --ios-bg-elevated: #ffffff;
   --ios-surface-elevated: rgba(255, 255, 255, 0.86);
   --ios-fill-primary: rgba(118, 118, 128, 0.12);
   --ios-fill-secondary: rgba(118, 118, 128, 0.08);
@@ -32,6 +33,17 @@
 
   --ios-gray-dot: #8e8e93;
 
+  --user-bubble-bg: #007aff;
+  --user-bubble-border: transparent;
+  --user-bubble-text: #ffffff;
+  --ch-badge-bg: rgba(255, 255, 255, 0.24);
+  --ch-badge-text: #ffffff;
+  --asst-card-bg: #f7f8fb;
+  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, #ffffff 62%);
+  --opt-hover-bg: #f8fbff;
+  --opt-hover-border: rgba(0, 122, 255, 0.5);
+  --opt-selected-bg: rgba(0, 122, 255, 0.08);
+
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -41,10 +53,61 @@
   --shadow-sheet: 0 20px 50px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --transition-fast: 150ms cubic-bezier(0.25, 0.1, 0.25, 1);
   --transition-normal: 220ms cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+:root[data-theme="dark"] {
+  --ios-bg-grouped: #0b0e15;
+  --ios-surface: #131823;
+  --ios-bg-elevated: #181f2e;
+  --ios-surface-elevated: rgba(19, 24, 35, 0.88);
+  --ios-fill-primary: rgba(212, 168, 79, 0.14);
+  --ios-fill-secondary: rgba(148, 163, 184, 0.1);
+  --ios-fill-hover: rgba(212, 168, 79, 0.2);
+
+  --ios-label-primary: #ece9e2;
+  --ios-label-secondary: #a1a9ba;
+  --ios-label-tertiary: #737d91;
+
+  --ios-separator: rgba(212, 168, 79, 0.14);
+  --ios-separator-strong: rgba(212, 168, 79, 0.28);
+
+  --ios-accent: #d4a84f;
+  --ios-accent-hover: #e2b862;
+  --ios-accent-soft: rgba(212, 168, 79, 0.14);
+  --ios-on-accent: #10131a;
+
+  --ios-green: #4ade80;
+  --ios-green-dot: #34d399;
+  --ios-green-soft: rgba(52, 211, 153, 0.14);
+
+  --ios-orange: #fbbf24;
+  --ios-orange-dot: #f59e0b;
+  --ios-orange-soft: rgba(245, 158, 11, 0.16);
+
+  --ios-red: #f87171;
+  --ios-red-dot: #ef4444;
+  --ios-red-soft: rgba(239, 68, 68, 0.14);
+
+  --ios-gray-dot: #64748b;
+
+  --user-bubble-bg: linear-gradient(135deg, #253048 0%, #1b2437 100%);
+  --user-bubble-border: rgba(212, 168, 79, 0.28);
+  --user-bubble-text: #ece9e2;
+  --ch-badge-bg: rgba(212, 168, 79, 0.2);
+  --ch-badge-text: #d4a84f;
+  --asst-card-bg: #151b28;
+  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, rgba(19, 24, 35, 0.72) 65%);
+  --opt-hover-bg: rgba(212, 168, 79, 0.08);
+  --opt-hover-border: rgba(212, 168, 79, 0.55);
+  --opt-selected-bg: rgba(212, 168, 79, 0.14);
+
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(212, 168, 79, 0.18);
 }
 
 *,
@@ -63,7 +126,7 @@ body,
   overflow: hidden;
   font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ios-label-primary);
   background: var(--ios-bg-grouped);
   -webkit-font-smoothing: antialiased;
@@ -92,7 +155,7 @@ button:disabled {
   outline-offset: 2px;
 }
 
-/* Custom thin iOS scrollbars */
+/* Custom thin scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -101,14 +164,14 @@ button:disabled {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(60, 60, 67, 0.2);
+  background: rgba(100, 116, 139, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(60, 60, 67, 0.34);
+  background: rgba(100, 116, 139, 0.42);
 }
 
-/* Reusable iOS primitives */
+/* Reusable primitives */
 .ios-card {
   background: var(--ios-surface);
   border: 1px solid var(--ios-separator);
@@ -120,7 +183,7 @@ button:disabled {
   font-size: 12px;
   font-weight: 600;
   color: var(--ios-label-secondary);
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -135,12 +198,12 @@ button:disabled {
   height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  border: 1px solid var(--ios-separator);
   background: var(--ios-fill-secondary);
   color: var(--ios-label-primary);
   font-size: 13px;
   font-weight: 500;
-  transition: background var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
   white-space: nowrap;
 }
 .ios-btn:hover:not(:disabled) {
@@ -148,24 +211,28 @@ button:disabled {
 }
 .ios-btn-primary {
   background: var(--ios-accent);
+  border-color: transparent;
   color: var(--ios-on-accent);
+  font-weight: 600;
 }
 .ios-btn-primary:hover:not(:disabled) {
   background: var(--ios-accent-hover);
 }
 .ios-btn-soft {
   background: var(--ios-accent-soft);
+  border-color: transparent;
   color: var(--ios-accent);
 }
 .ios-btn-soft:hover:not(:disabled) {
-  background: rgba(0, 122, 255, 0.16);
+  opacity: 0.88;
 }
 .ios-btn-danger {
   background: var(--ios-red-soft);
+  border-color: transparent;
   color: var(--ios-red);
 }
 .ios-btn-danger:hover:not(:disabled) {
-  background: rgba(255, 59, 48, 0.18);
+  opacity: 0.88;
 }
 .ios-btn-icon {
   width: 32px;
@@ -184,7 +251,7 @@ button:disabled {
   padding: 7px 10px;
   font-size: 13px;
   color: var(--ios-label-primary);
-  transition: border-color var(--transition-fast);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .ios-input:focus,
 .ios-select:focus,
@@ -221,7 +288,8 @@ button:disabled {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;

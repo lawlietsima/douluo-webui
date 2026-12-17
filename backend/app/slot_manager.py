@@ -177,6 +177,27 @@ class SlotManager:
         msgs.append(message)
         self.write_session_messages(branch_id, session_id, msgs)
 
+    def attach_media_to_message(
+        self,
+        branch_id: str,
+        session_id: str,
+        msg_id: str | None,
+        attachment: dict[str, Any],
+    ) -> bool:
+        msgs = self.read_session_messages(branch_id, session_id)
+        if not msgs:
+            return False
+        target = None
+        if msg_id:
+            target = next((m for m in msgs if m.msg_id == msg_id), None)
+        if target is None:
+            target = next((m for m in reversed(msgs) if m.role == "assistant"), None)
+        if target is None:
+            return False
+        target.media_attachments.append(attachment)
+        self.write_session_messages(branch_id, session_id, msgs)
+        return True
+
     # ------------------------------------------------------------------
     # Per-Turn Undo Snapshots (Current Episode Only)
     # ------------------------------------------------------------------

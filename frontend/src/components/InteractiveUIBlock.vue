@@ -327,13 +327,13 @@ function fillForm() {
   transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
 }
 .opt-card:hover:not(:disabled) {
-  border-color: rgba(0, 122, 255, 0.5);
-  background: #f8fbff;
-  box-shadow: 0 2px 6px rgba(0, 122, 255, 0.08);
+  border-color: var(--opt-hover-border);
+  background: var(--opt-hover-bg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 .opt-card.selected {
   border-color: var(--ios-accent);
-  background: rgba(0, 122, 255, 0.08);
+  background: var(--opt-selected-bg);
   box-shadow: 0 0 0 1px var(--ios-accent);
 }
 .opt-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -351,7 +351,7 @@ function fillForm() {
 .opt-card.selected .opt-check {
   background: var(--ios-accent);
   border-color: var(--ios-accent);
-  color: #ffffff;
+  color: var(--ios-on-accent);
 }
 .opt-detail {
   margin: 0;

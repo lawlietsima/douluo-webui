@@ -53,7 +53,10 @@ class AppRuntime:
         return LLMAdapter(s.llm, s.compaction_llm)
 
     def get_media_provider(self):
-        return create_media_provider(self.config.settings.media)
+        return create_media_provider(
+            self.config.settings.media,
+            archive_root=self.config.settings.archive_root,
+        )
 
     def get_tts_provider(self):
         return create_tts_provider(self.config.settings.tts)

@@ -192,7 +192,13 @@ async def test_episode_compaction_failure_protection_and_slot_fork(tmp_path: Pat
 def test_api_endpoints_and_zero_token_commands(tmp_path: Path, monkeypatch):
     _seed_archive(tmp_path)
     monkeypatch.setattr("app.config.LOCAL_FALLBACK_CONFIG", tmp_path / ".local_settings.json")
-    runtime.config.update({"archive_root": str(tmp_path)})
+    runtime.config.update(
+        {
+            "archive_root": str(tmp_path),
+            "media": {"enabled": False, "provider_type": "noop"},
+            "tts": {"enabled": False, "provider_type": "noop"},
+        }
+    )
     runtime.refresh_archive_root()
 
     client = TestClient(app)
@@ -571,6 +577,40 @@ def test_mandatory_ui_block_prompt_and_tolerant_actions(tmp_path: Path):
     assert len(ui["actions"]) == 2
     assert ui["actions"][0] == {"label": "一、追问唐三", "detail": "问他为什么来诺丁城"}
     assert ui["actions"][1] == {"label": "二、进林子", "detail": "查看喊救命的人"}
+
+
+def test_new_game_clears_background_tasks(tmp_path: Path, monkeypatch):
+    from app.schemas import TaskInfo
+
+    _seed_archive(tmp_path)
+    monkeypatch.setattr("app.config.LOCAL_FALLBACK_CONFIG", tmp_path / ".local_settings.json")
+    runtime.config.update({"archive_root": str(tmp_path)})
+    runtime.refresh_archive_root()
+    runtime.task_runner.clear()
+
+    # Seed a completed media task in the runner
+    runtime.task_runner._tasks["task_demo01"] = TaskInfo(
+        task_id="task_demo01",
+        kind="media",
+        status="done",
+        progress=1.0,
+        label="出图 · scene",
+        result={"status": "done", "asset_url": "/api/assets/file?ref=影像/剧情图/main/a.png"},
+    )
+
+    client = TestClient(app)
+    r_before = client.get("/api/tasks")
+    assert r_before.status_code == 200
+    assert len(r_before.json()["tasks"]) == 1
+
+    r_reset = client.post("/api/slots/new-game", json={"mode": "reset_current"})
+    assert r_reset.status_code == 200
+    assert r_reset.json()["cleared_tasks"] == 1
+
+    r_after = client.get("/api/tasks")
+    assert r_after.status_code == 200
+    assert r_after.json()["tasks"] == []
+
 
 
 

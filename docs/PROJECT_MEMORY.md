@@ -65,6 +65,8 @@
 
 ## 5. 关键变更与避坑备忘（最新在前）
 
+- **2026-12-17（最新）**：
+  - 修复「清空历史 / 开新档」未清空右侧后台队列生图任务的问题：后端 `TaskRunner.clear()` 取消进行中任务并清空任务列表，`/api/slots/new-game` 联动清空并新增 `/api/tasks/clear`；前端 `useTaskStore.clearLocalTasks()` + `TopBar.vue` / `SlotModal.vue` 同步清空本地任务与轮询定时器。
 - **2026-12-17（基准：11 pytest passed）**：
   - 建立 `docs/` 完整文档体系（01–05）与本记忆文件 `docs/PROJECT_MEMORY.md`。
   - 修复页面重开停在顶部的问题：新增 `scrollToBottomTick` 与 `pinnedToBottom` 状态追踪，强制滚底采用 `nextTick` + `requestAnimationFrame` 双阶段对齐，并防误触加载上一卷。

@@ -92,7 +92,9 @@ async function onClearHistory() {
   clearing.value = true
   try {
     await slotStore.startNewGame('reset_current')
+    taskStore.clearLocalTasks()
     await sessionStore.refreshAllState()
+    await taskStore.refreshTasks()
     taskStore.notify('已清空所有历史并重置回第 1 卷 · T0', 'info')
   } catch (err: any) {
     taskStore.notify(err.message || '清空历史失败', 'error')

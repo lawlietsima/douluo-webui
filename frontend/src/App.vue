@@ -26,7 +26,7 @@ const { active, episodeSettings } = storeToRefs(sessionStore)
 const { handoffSummary, pendingCompaction, compacting } = storeToRefs(slotStore)
 const { toastMessage, toastLevel } = storeToRefs(taskStore)
 
-const rightOpen = ref(true)
+const rightOpen = ref(false)
 const showSlots = ref(false)
 const showSearch = ref(false)
 const showSettings = ref(false)
@@ -117,13 +117,11 @@ onUnmounted(() => {
     </div>
 
     <div class="columns" :class="{ 'right-closed': !rightOpen }">
-      <LeftPanel />
-      <ChatPane
+      <LeftPanel
         @open-slots="showSlots = true"
         @open-handoff-edit="showEditHandoff = true"
       />
-      <RightPanel
-        v-if="rightOpen"
+      <ChatPane
         @open-slots="showSlots = true"
         @open-handoff-edit="showEditHandoff = true"
       />
@@ -201,15 +199,12 @@ onUnmounted(() => {
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: 24% 52% 24%;
+  grid-template-columns: 316px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
-.columns.right-closed {
-  grid-template-columns: 26% 74%;
-}
-@media (max-width: 1024px) {
+@media (max-width: 960px) {
   .columns {
-    grid-template-columns: 28% 72%;
+    grid-template-columns: 268px minmax(0, 1fr);
   }
 }
 .ios-toast {

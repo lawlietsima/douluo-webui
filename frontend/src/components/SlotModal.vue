@@ -70,7 +70,9 @@ async function executeNewGame(mode: 'new_branch' | 'reset_current') {
       mode,
       mode === 'new_branch' ? newBranchName.value.trim() || undefined : undefined,
     )
+    taskStore.clearLocalTasks()
     await sessionStore.refreshAllState()
+    await taskStore.refreshTasks()
     showNewGameConfirm.value = false
     emit('close')
     taskStore.notify(mode === 'new_branch' ? '已新建空白分支开新档' : '已清空当前分支重开', 'info')
@@ -228,8 +230,8 @@ async function onImportFile(ev: Event) {
 .hdr-actions { display: flex; align-items: center; gap: 6px; }
 .save-box { padding: 10px; display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 12px; background: var(--ios-bg-grouped); }
 .filter-bar { margin-bottom: 12px; }
-.confirm-box { background: var(--ios-accent-soft); border: 1px solid rgba(0, 122, 255, 0.25); border-radius: var(--radius-md); padding: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
-.new-game-box { background: var(--ios-orange-soft); border-color: rgba(255, 149, 0, 0.35); }
+.confirm-box { background: var(--ios-accent-soft); border: 1px solid rgba(212, 168, 79, 0.3); border-radius: var(--radius-md); padding: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.new-game-box { background: var(--ios-orange-soft); border-color: rgba(245, 158, 11, 0.35); }
 .chk-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ios-label-primary); }
 .cb-title { font-size: 13px; font-weight: 600; }
 .cb-note { font-size: 12px; color: var(--ios-label-secondary); }

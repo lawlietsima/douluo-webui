@@ -60,6 +60,25 @@ const form = reactive({
   tts: { enabled: false, auto_play: false, provider_type: 'noop', endpoint: '', voiceMapJson: '{}', extraJson: '{}' },
 })
 
+const mediaOpts = reactive({
+  workflow_path: '',
+  prompt_node_id: '6',
+  negative_prompt_node_id: '7',
+  sampler_node_id: '3',
+  elastic_vram: false,
+  strata_url: '',
+  strata_api_key: '',
+  reserve_mib: 11264,
+  min_required_mib: 6500,
+})
+
+const uiTheme = ref(localStorage.getItem('douluo_theme') || 'light')
+
+function onThemeChange() {
+  localStorage.setItem('douluo_theme', uiTheme.value)
+  document.documentElement.dataset.theme = uiTheme.value
+}
+
 function handleKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     ev.preventDefault()
@@ -78,11 +97,23 @@ onMounted(async () => {
     Object.assign(form.llm, data.llm || {})
     Object.assign(form.compaction_llm, data.compaction_llm || {})
     Object.assign(form.episode, data.episode || {})
+    const mExtra = data.media?.extra || {}
     Object.assign(form.media, {
       enabled: Boolean(data.media?.enabled),
       provider_type: data.media?.provider_type || 'noop',
       endpoint: data.media?.endpoint || '',
-      extraJson: JSON.stringify(data.media?.extra || {}, null, 2),
+      extraJson: JSON.stringify(mExtra, null, 2),
+    })
+    Object.assign(mediaOpts, {
+      workflow_path: String(mExtra.workflow_path || ''),
+      prompt_node_id: String(mExtra.prompt_node_id || '6'),
+      negative_prompt_node_id: String(mExtra.negative_prompt_node_id || '7'),
+      sampler_node_id: String(mExtra.sampler_node_id || '3'),
+      elastic_vram: Boolean(mExtra.elastic_vram),
+      strata_url: String(mExtra.strata_url || ''),
+      strata_api_key: String(mExtra.strata_api_key || ''),
+      reserve_mib: Number(mExtra.reserve_mib ?? 11264),
+      min_required_mib: Number(mExtra.min_required_mib ?? 6500),
     })
     Object.assign(form.tts, {
       enabled: Boolean(data.tts?.enabled),
@@ -151,10 +182,49 @@ async function runTest(target: 'main' | 'compaction') {
   }
 }
 
+function onMediaProviderChange() {
+  if (form.media.provider_type === 'comfyui') {
+    if (!form.media.endpoint) {
+      form.media.endpoint = 'http://127.0.0.1:8188'
+    }
+    if (!form.media.extraJson || form.media.extraJson.trim() === '{}') {
+      form.media.extraJson = JSON.stringify(
+        {
+          width: 768,
+          height: 1024,
+          steps: 10,
+          cfg: 1.0,
+        },
+        null,
+        2,
+      )
+    }
+  }
+}
+
 async function saveAll() {
   saving.value = true
   try {
     const mediaExtra = JSON.parse(form.media.extraJson || '{}')
+    if (form.media.provider_type === 'comfyui') {
+      if (mediaOpts.workflow_path.trim()) {
+        mediaExtra.workflow_path = mediaOpts.workflow_path.trim()
+      } else {
+        delete mediaExtra.workflow_path
+      }
+      mediaExtra.prompt_node_id = mediaOpts.prompt_node_id.trim() || '6'
+      mediaExtra.negative_prompt_node_id = mediaOpts.negative_prompt_node_id.trim() || '7'
+      mediaExtra.sampler_node_id = mediaOpts.sampler_node_id.trim() || '3'
+      mediaExtra.elastic_vram = Boolean(mediaOpts.elastic_vram)
+      if (mediaOpts.elastic_vram) {
+        if (mediaOpts.strata_url.trim()) mediaExtra.strata_url = mediaOpts.strata_url.trim()
+        else delete mediaExtra.strata_url
+        if (mediaOpts.strata_api_key.trim()) mediaExtra.strata_api_key = mediaOpts.strata_api_key.trim()
+        else delete mediaExtra.strata_api_key
+        mediaExtra.reserve_mib = Number(mediaOpts.reserve_mib) || 11264
+        mediaExtra.min_required_mib = Number(mediaOpts.min_required_mib) || 6500
+      }
+    }
     const ttsExtra = JSON.parse(form.tts.extraJson || '{}')
     const voiceMap = JSON.parse(form.tts.voiceMapJson || '{}')
     await settingsStore.saveSettings({
@@ -213,6 +283,13 @@ async function saveAll() {
 
       <div class="ios-modal-body form-body">
         <template v-if="activeTab === 'archive'">
+          <label class="field">
+            <span>界面主题</span>
+            <select v-model="uiTheme" class="ios-select" @change="onThemeChange">
+              <option value="light">浅色经典（默认）</option>
+              <option value="dark">暗黑玄幻</option>
+            </select>
+          </label>
           <label class="field">
             <span>档案根目录 (archive_root)</span>
             <input v-model="form.archive_root" class="ios-input" placeholder="G:\jiuguan\斗罗世界" />
@@ -365,17 +442,52 @@ async function saveAll() {
         </template>
 
         <template v-else-if="activeTab === 'media'">
-          <label class="chk"><input v-model="form.media.enabled" type="checkbox" /><span>启用出图/出片服务（预留插槽）</span></label>
+          <label class="chk"><input v-model="form.media.enabled" type="checkbox" /><span>启用出图/出片服务</span></label>
           <div class="row">
             <label class="field">
               <span>适配器类型</span>
-              <select v-model="form.media.provider_type" class="ios-select">
+              <select
+                v-model="form.media.provider_type"
+                class="ios-select"
+                @change="onMediaProviderChange"
+              >
                 <option value="noop">未配置 (NoOpMediaProvider)</option>
+                <option value="comfyui">本地 ComfyUI (comfyui)</option>
               </select>
             </label>
-            <label class="field"><span>服务端点</span><input v-model="form.media.endpoint" class="ios-input" /></label>
+            <label class="field"><span>服务端点</span><input v-model="form.media.endpoint" placeholder="http://127.0.0.1:8188" class="ios-input" /></label>
           </div>
-          <label class="field"><span>扩展 JSON 配置</span><textarea v-model="form.media.extraJson" rows="4" class="ios-textarea mono" /></label>
+
+          <template v-if="form.media.provider_type === 'comfyui'">
+            <label class="field">
+              <span>自定义工作流 API JSON 路径（需在 ComfyUI 开启 Dev Mode → Save (API Format) 导出，留空用内置 Krea2）</span>
+              <input v-model="mediaOpts.workflow_path" placeholder="例如 E:\comfyui\workflows\my_workflow_api.json" class="ios-input mono" />
+            </label>
+            <div class="row three-col">
+              <label class="field"><span>正向提示词节点 ID</span><input v-model="mediaOpts.prompt_node_id" placeholder="6" class="ios-input mono" /></label>
+              <label class="field"><span>负向提示词节点 ID</span><input v-model="mediaOpts.negative_prompt_node_id" placeholder="7" class="ios-input mono" /></label>
+              <label class="field"><span>采样器节点 ID</span><input v-model="mediaOpts.sampler_node_id" placeholder="3" class="ios-input mono" /></label>
+            </div>
+
+            <div class="strata-box">
+              <label class="chk">
+                <input v-model="mediaOpts.elastic_vram" type="checkbox" />
+                <span>生图前调用 Strata 弹性释放显存（仅本地大模型共卡时勾选，接网络 API 大模型无需勾选）</span>
+              </label>
+              <template v-if="mediaOpts.elastic_vram">
+                <div class="row">
+                  <label class="field"><span>Strata 地址（留空自动探测）</span><input v-model="mediaOpts.strata_url" placeholder="http://127.0.0.1:18500" class="ios-input mono" /></label>
+                  <label class="field"><span>Strata API Key（留空自动读取）</span><input v-model="mediaOpts.strata_api_key" type="password" placeholder="自动读取本机实例" class="ios-input mono" /></label>
+                </div>
+                <div class="row">
+                  <label class="field"><span>目标预留显存 (MiB)</span><input v-model.number="mediaOpts.reserve_mib" type="number" class="ios-input mono" /></label>
+                  <label class="field"><span>最低可用显存阈值 (MiB)</span><input v-model.number="mediaOpts.min_required_mib" type="number" class="ios-input mono" /></label>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <label class="field"><span>扩展 JSON 配置（分辨率/步数等高级参数）</span><textarea v-model="form.media.extraJson" rows="4" class="ios-textarea mono" /></label>
         </template>
 
         <template v-else>
@@ -474,4 +586,14 @@ async function saveAll() {
 .cap-badge.supported { background: var(--ios-green-soft); color: var(--ios-green); }
 .cap-badge.neutral { background: var(--ios-fill-secondary); color: var(--ios-label-secondary); }
 .mono { font-family: var(--font-mono); font-size: 12px; }
+.three-col { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.strata-box {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: rgba(212, 168, 79, 0.06);
+  border: 1px solid var(--ios-separator);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 </style>

@@ -2,28 +2,44 @@
 import { computed, reactive, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
+  Activity,
+  BookOpen,
   ChevronDown,
   ChevronRight,
+  Coins,
+  Flame,
+  HardDrive,
   Package,
   Pencil,
   Plus,
   Shirt,
+  Sparkles,
   Trash2,
   User,
   Users,
+  Zap,
 } from 'lucide-vue-next'
 import { useArchiveStore } from '../stores/useArchiveStore'
 import { useSessionStore } from '../stores/useSessionStore'
+import { useSlotStore } from '../stores/useSlotStore'
 import { useTaskStore } from '../stores/useTaskStore'
 import type { InventoryCategory, InventoryItem } from '../types'
 
+const emit = defineEmits<{
+  (e: 'open-slots'): void
+  (e: 'open-handoff-edit'): void
+}>()
+
 const archiveStore = useArchiveStore()
 const sessionStore = useSessionStore()
+const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
 const { save, inventory, portraits, wardrobe } = storeToRefs(archiveStore)
-const { streaming } = storeToRefs(sessionStore)
+const { streaming, lastSliceHits } = storeToRefs(sessionStore)
+const { slots, volumes, handoffSummary } = storeToRefs(slotStore)
 
+const leftTab = ref<'character' | 'bag' | 'archive'>('character')
 const invFilter = ref<'all' | InventoryCategory>('all')
 const expandedItemId = ref<string | null>(null)
 const wardrobeOpen = ref(false)
@@ -56,13 +72,134 @@ const filteredInventory = computed(() => {
 const presentCharacters = computed(() => save.value?.present_characters || [])
 
 const HIDDEN_PC_KEYS = new Set(['name', 'pc_name', 'character_name', '姓名', '主角', '主控'])
+const STRUCTURED_PC_KEYS = new Set(['武魂', '魂力', '魂环', '属性偏向', '金钱', '出身', '性别'])
 
-const pcAttributeEntries = computed(() => {
-  const attrs = save.value?.pc?.attributes || {}
-  return Object.entries(attrs).filter(
-    ([k, v]) => !HIDDEN_PC_KEYS.has(k.trim().toLowerCase()) && String(v ?? '').trim().length > 0,
+const pcAttrs = computed(() => save.value?.pc?.attributes || {})
+
+const pcPortraitUrl = computed(() => {
+  const name = save.value?.pc?.name
+  return name ? portraits.value[name] || '' : ''
+})
+
+const pcMartialSoul = computed(() => {
+  const raw = String(pcAttrs.value['武魂'] ?? '').trim()
+  if (!raw) return null
+  const m = raw.match(/^(.+?)\s*[（(](.+?)[）)]$/)
+  return m ? { name: m[1].trim(), tag: m[2].trim() } : { name: raw, tag: '' }
+})
+
+const pcSoulPower = computed(() => {
+  const raw = String(pcAttrs.value['魂力'] ?? '').trim()
+  if (!raw) return null
+  const m = raw.match(/^(.+?)\s*[（(](.+?)[）)]$/)
+  return m ? { main: m[1].trim(), note: m[2].trim() } : { main: raw, note: '' }
+})
+
+const pcBias = computed(() => String(pcAttrs.value['属性偏向'] ?? '').trim())
+const pcGender = computed(() => String(pcAttrs.value['性别'] ?? '').trim())
+const pcOrigin = computed(() => String(pcAttrs.value['出身'] ?? '').trim())
+
+interface ParsedSpiritRing {
+  indexLabel: string
+  name: string
+  tierText: string
+  tier: 'white' | 'yellow' | 'purple' | 'black' | 'red' | 'empty'
+}
+
+const pcSpiritRings = computed<ParsedSpiritRing[]>(() => {
+  const raw = String(pcAttrs.value['魂环'] ?? '').trim()
+  if (!raw || raw === '无') return []
+  const parts = raw.split(/\s*[·、]\s*/).filter(Boolean)
+  return parts.map((part, idx) => {
+    const isEmpty = /未取|空缺|暂无/.test(part)
+    let tier: ParsedSpiritRing['tier'] = 'white'
+    if (isEmpty) tier = 'empty'
+    else if (/十万年|红/.test(part)) tier = 'red'
+    else if (/万年|黑/.test(part)) tier = 'black'
+    else if (/千年|紫/.test(part)) tier = 'purple'
+    else if (/百年|黄/.test(part)) tier = 'yellow'
+    else if (/十年|白/.test(part)) tier = 'white'
+
+    const m = part.match(/^(第?[一二三四五六七八九十百\d]+环)?\s*(.+?)\s*(?:[（(](.+?)[）)])?$/)
+    const indexLabel = m?.[1] || `${idx + 1}环`
+    let name = (m?.[2] || part).trim()
+    let tierText = (m?.[3] || (isEmpty ? '未吸收' : '')).trim()
+    if (isEmpty && /^(未取|空缺|暂无)$/.test(name)) {
+      name = `${indexLabel}空位`
+      tierText = '未吸收'
+    }
+    return { indexLabel, name, tierText, tier }
+  })
+})
+
+function cnNumToArabic(text: string): string {
+  if (!/^[零一二两三四五六七八九十百千万]+$/.test(text)) return text
+  const digits: Record<string, number> = {
+    零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4,
+    五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+  }
+  const units: Record<string, number> = { 十: 10, 百: 100, 千: 1000, 万: 10000 }
+  let total = 0
+  let section = 0
+  let num = 0
+  for (const ch of text) {
+    if (ch in digits) {
+      num = digits[ch]
+    } else if (ch in units) {
+      const u = units[ch]
+      if (u === 10000) {
+        section = (section + num) * u
+        total += section
+        section = 0
+      } else {
+        section += (num === 0 && u === 10 ? 1 : num) * u
+      }
+      num = 0
+    }
+  }
+  return String(total + section + num)
+}
+
+const pcCurrencyParts = computed(() => {
+  const raw = String(pcAttrs.value['金钱'] ?? '').trim()
+  if (!raw) return []
+  const parts = raw.split(/[、，,]/).map((s) => s.trim()).filter(Boolean)
+  return parts.map((text) => {
+    let coin: 'gold' | 'silver' | 'copper' | 'other' = 'other'
+    let label = ''
+    if (/金/.test(text)) {
+      coin = 'gold'
+      label = '金'
+    } else if (/银/.test(text)) {
+      coin = 'silver'
+      label = '银'
+    } else if (/铜/.test(text)) {
+      coin = 'copper'
+      label = '铜'
+    }
+    const stripped = text
+      .replace(/^(金魂币|银魂币|铜魂币|金币|银币|铜币)/, '')
+      .replace(/(枚|个)$/, '')
+      .trim()
+    const amount = cnNumToArabic(stripped || text)
+    return { raw: text, label, amount, coin }
+  })
+})
+
+const pcExtraAttributeEntries = computed(() => {
+  return Object.entries(pcAttrs.value).filter(
+    ([k, v]) =>
+      !HIDDEN_PC_KEYS.has(k.trim().toLowerCase()) &&
+      !STRUCTURED_PC_KEYS.has(k.trim()) &&
+      String(v ?? '').trim().length > 0,
   )
 })
+
+function slotBadge(type: string) {
+  if (type === 'auto_episode') return '结卷'
+  if (type === 'auto_before_load') return '保护'
+  return '手动'
+}
 
 function isLongAttrValue(val: string): boolean {
   return String(val || '').trim().length > 12
@@ -144,8 +281,38 @@ async function requestDropItem(item: InventoryItem) {
 
 <template>
   <aside class="left-panel">
-    <!-- Protagonist Card -->
-    <section class="panel-section">
+    <div class="left-tabs-bar">
+      <div class="ios-segmented left-tabs" role="tablist">
+        <button
+          role="tab"
+          :aria-selected="leftTab === 'character'"
+          :class="{ active: leftTab === 'character' }"
+          @click="leftTab = 'character'"
+        >
+          主角·行囊
+        </button>
+        <button
+          role="tab"
+          :aria-selected="leftTab === 'bag'"
+          :class="{ active: leftTab === 'bag' }"
+          @click="leftTab = 'bag'"
+        >
+          在场·衣柜
+        </button>
+        <button
+          role="tab"
+          :aria-selected="leftTab === 'archive'"
+          :class="{ active: leftTab === 'archive' }"
+          @click="leftTab = 'archive'"
+        >
+          档案
+        </button>
+      </div>
+    </div>
+
+    <template v-if="leftTab === 'character'">
+      <!-- Protagonist Card -->
+      <section class="panel-section">
       <div class="ios-section-title">
         <span class="title-with-icon">
           <User :size="13" :stroke-width="1.75" aria-hidden="true" />
@@ -154,16 +321,91 @@ async function requestDropItem(item: InventoryItem) {
         <span v-if="save?.turn" class="turn-tag">T{{ save.turn }}</span>
       </div>
       <div class="ios-card pc-card">
-        <div class="pc-header">
-          <span class="pc-name">{{ save?.pc.name || '主角' }}</span>
-          <div class="status-pills">
-            <span v-for="st in save?.pc.status || []" :key="st" class="mini-pill">{{ st }}</span>
-            <span v-if="!save?.pc.status?.length" class="mini-pill neutral">正常</span>
+        <!-- Hero Header -->
+        <div class="pc-hero">
+          <div class="pc-avatar">
+            <img v-if="pcPortraitUrl" :src="pcPortraitUrl" :alt="save?.pc.name || '主角'" />
+            <span v-else>{{ (save?.pc.name || '主').slice(0, 1) }}</span>
+          </div>
+          <div class="pc-identity">
+            <div class="pc-name-row">
+              <span class="pc-name">{{ save?.pc.name || '主角' }}</span>
+              <span v-if="pcGender || pcBias" class="pc-meta-chip">
+                {{ [pcGender, pcBias].filter(Boolean).join(' · ') }}
+              </span>
+            </div>
+            <div v-if="pcOrigin" class="pc-origin" :title="pcOrigin">{{ pcOrigin }}</div>
           </div>
         </div>
-        <div v-if="pcAttributeEntries.length" class="attr-grid">
+
+        <!-- Status Buff/Debuff Strip -->
+        <div class="pc-status-bar">
+          <span v-for="st in save?.pc.status || []" :key="st" class="mini-pill">{{ st }}</span>
+          <span v-if="!save?.pc.status?.length" class="mini-pill neutral">状态正常</span>
+        </div>
+
+        <!-- Core Combat HUD: 武魂 + 魂力 -->
+        <div v-if="pcMartialSoul || pcSoulPower" class="pc-combat-grid">
+          <div v-if="pcMartialSoul" class="hud-tile soul">
+            <div class="hud-label">
+              <Flame :size="12" :stroke-width="2" aria-hidden="true" />
+              <span>武魂</span>
+            </div>
+            <div class="hud-value">{{ pcMartialSoul.name }}</div>
+            <div v-if="pcMartialSoul.tag" class="hud-sub">{{ pcMartialSoul.tag }}</div>
+          </div>
+          <div v-if="pcSoulPower" class="hud-tile power">
+            <div class="hud-label">
+              <Zap :size="12" :stroke-width="2" aria-hidden="true" />
+              <span>魂力</span>
+            </div>
+            <div class="hud-value">{{ pcSoulPower.main }}</div>
+            <div v-if="pcSoulPower.note" class="hud-sub warn">{{ pcSoulPower.note }}</div>
+          </div>
+        </div>
+
+        <!-- Spirit Rings Array -->
+        <div v-if="pcSpiritRings.length" class="pc-rings-box">
+          <div class="hud-block-title">
+            <Sparkles :size="12" :stroke-width="2" aria-hidden="true" />
+            <span>魂环配置</span>
+          </div>
+          <div class="rings-list">
+            <div
+              v-for="(ring, idx) in pcSpiritRings"
+              :key="`${ring.indexLabel}-${idx}`"
+              class="ring-chip"
+              :class="`tier-${ring.tier}`"
+            >
+              <span class="ring-orb" aria-hidden="true" />
+              <div class="ring-info">
+                <span class="ring-name">{{ ring.name }}</span>
+                <span v-if="ring.tierText" class="ring-tier">{{ ring.tierText }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Currency Bar -->
+        <div v-if="pcCurrencyParts.length" class="pc-currency-bar">
+          <div class="currency-chips">
+            <span
+              v-for="c in pcCurrencyParts"
+              :key="c.raw"
+              class="currency-chip"
+              :class="`coin-${c.coin}`"
+              :title="c.raw"
+            >
+              <i class="coin-badge" aria-hidden="true">{{ c.label || '币' }}</i>
+              <span class="coin-amt">{{ c.amount }}</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Extra/Custom Attributes -->
+        <div v-if="pcExtraAttributeEntries.length" class="attr-grid pc-extra-attrs">
           <div
-            v-for="[key, val] in pcAttributeEntries"
+            v-for="[key, val] in pcExtraAttributeEntries"
             :key="key"
             class="attr-row"
             :class="{ stacked: isLongAttrValue(val) }"
@@ -172,36 +414,6 @@ async function requestDropItem(item: InventoryItem) {
             <span class="attr-v">{{ val }}</span>
           </div>
         </div>
-        <div v-else class="empty-hint">暂无属性条目</div>
-      </div>
-    </section>
-
-    <!-- Present Characters Portraits -->
-    <section class="panel-section">
-      <div class="ios-section-title">
-        <span class="title-with-icon">
-          <Users :size="13" :stroke-width="1.75" aria-hidden="true" />
-          在场角色
-        </span>
-        <span>{{ presentCharacters.length }}</span>
-      </div>
-      <div class="ios-card chars-card">
-        <div v-if="presentCharacters.length" class="char-grid">
-          <button
-            v-for="name in presentCharacters"
-            :key="name"
-            class="char-tile"
-            :title="`查看 ${name}（0 Token）`"
-            @click="inspectCharacter(name)"
-          >
-            <div class="char-avatar">
-              <img v-if="portraitUrl(name)" :src="portraitUrl(name)!" :alt="name" loading="lazy" />
-              <span v-else class="char-initial">{{ name.slice(0, 1) }}</span>
-            </div>
-            <span class="char-name">{{ name }}</span>
-          </button>
-        </div>
-        <div v-else class="empty-hint">当前场景无在场同行角色</div>
       </div>
     </section>
 
@@ -269,6 +481,37 @@ async function requestDropItem(item: InventoryItem) {
         <div v-else class="empty-hint">暂无物品</div>
       </div>
     </section>
+    </template>
+
+    <template v-else-if="leftTab === 'bag'">
+    <!-- Present Characters Portraits -->
+    <section class="panel-section">
+      <div class="ios-section-title">
+        <span class="title-with-icon">
+          <Users :size="13" :stroke-width="1.75" aria-hidden="true" />
+          在场角色
+        </span>
+        <span>{{ presentCharacters.length }}</span>
+      </div>
+      <div class="ios-card chars-card">
+        <div v-if="presentCharacters.length" class="char-pills">
+          <button
+            v-for="name in presentCharacters"
+            :key="name"
+            class="char-pill"
+            :title="`查看 ${name}（0 Token）`"
+            @click="inspectCharacter(name)"
+          >
+            <span class="char-pill-avatar">
+              <img v-if="portraitUrl(name)" :src="portraitUrl(name)!" :alt="name" loading="lazy" />
+              <span v-else>{{ name.slice(0, 1) }}</span>
+            </span>
+            <span class="char-pill-name">{{ name }}</span>
+          </button>
+        </div>
+        <div v-else class="empty-hint">当前场景无在场同行角色</div>
+      </div>
+    </section>
 
     <!-- Wardrobe Accordion -->
     <section class="panel-section">
@@ -295,6 +538,73 @@ async function requestDropItem(item: InventoryItem) {
         <div v-else class="empty-hint">未检测到换装菜单条目</div>
       </div>
     </section>
+    </template>
+
+    <template v-else>
+      <!-- Archive: Slots, Handoff Memory & Slice Hits -->
+      <section class="panel-section">
+        <div class="ios-section-title">
+          <span class="title-with-icon">
+            <HardDrive :size="13" :stroke-width="1.75" aria-hidden="true" />
+            分卷与槽位
+          </span>
+          <button class="text-link" @click="emit('open-slots')">管理</button>
+        </div>
+        <div class="ios-card section-card">
+          <div v-if="slots.length" class="slot-list">
+            <button
+              v-for="sl in slots.slice(0, 5)"
+              :key="sl.slot_id"
+              class="slot-item"
+              @click="emit('open-slots')"
+            >
+              <div class="slot-top">
+                <span class="slot-badge" :class="sl.slot_type">{{ slotBadge(sl.slot_type) }}</span>
+                <span class="slot-label">{{ sl.label }}</span>
+              </div>
+              <span class="slot-meta">{{ sl.turn_range }} · {{ sl.location || sl.slot_id }}</span>
+            </button>
+          </div>
+          <div v-else class="empty-hint">暂无存档槽位</div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="ios-section-title">
+          <span class="title-with-icon">
+            <BookOpen :size="13" :stroke-width="1.75" aria-hidden="true" />
+            交接记忆 ({{ volumes.length }} 卷)
+          </span>
+        </div>
+        <div class="ios-card section-card">
+          <div v-if="handoffSummary" class="handoff-preview">
+            <div class="hp-title">上卷：第{{ handoffSummary.episode }}卷 · {{ handoffSummary.title }}</div>
+            <p v-if="handoffSummary.scene_end_snapshot" class="hp-snap">
+              {{ handoffSummary.scene_end_snapshot }}
+            </p>
+          </div>
+          <div v-else class="empty-hint">第 1 卷进行中，尚无交接纪要</div>
+          <button class="ios-btn ios-btn-soft full-btn mt-6" @click="emit('open-handoff-edit')">
+            编辑卷纲与交接纪要
+          </button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <div class="ios-section-title">
+          <span class="title-with-icon">
+            <Activity :size="13" :stroke-width="1.75" aria-hidden="true" />
+            本轮索引切片
+          </span>
+        </div>
+        <div class="ios-card section-card">
+          <div v-if="lastSliceHits.length" class="slice-tags">
+            <span v-for="hit in lastSliceHits" :key="hit" class="slice-tag">{{ hit }}</span>
+          </div>
+          <div v-else class="empty-hint">本轮未触发设定切片</div>
+        </div>
+      </section>
+    </template>
 
     <!-- Manual Item Editor Modal -->
     <div v-if="showItemEditor" class="ios-modal-backdrop" @click.self="showItemEditor = false">
@@ -377,38 +687,307 @@ async function requestDropItem(item: InventoryItem) {
 .wardrobe-body {
   padding: 12px;
 }
-.pc-header {
+.pc-card {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pc-hero {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 10px;
+}
+.pc-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--ios-accent) 0%, #6366f1 100%);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 122, 255, 0.22);
+}
+.pc-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pc-identity {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pc-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .pc-name {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ios-label-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+  letter-spacing: -0.01em;
 }
-.status-pills {
+.pc-meta-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+  white-space: nowrap;
+}
+.pc-origin {
+  font-size: 11.5px;
+  color: var(--ios-label-secondary);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pc-status-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
+  padding-bottom: 2px;
 }
 .mini-pill {
   font-size: 11px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--ios-orange-soft);
   color: var(--ios-orange);
-  font-weight: 500;
+  font-weight: 600;
+  line-height: 1.3;
 }
 .mini-pill.neutral {
   background: var(--ios-green-soft);
   color: var(--ios-green);
 }
-.attr-grid {
+.pc-combat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.hud-tile {
+  background: var(--ios-bg-grouped);
+  border: 1px solid var(--ios-separator);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.hud-tile.soul {
+  border-left: 3px solid #f97316;
+}
+.hud-tile.power {
+  border-left: 3px solid var(--ios-accent);
+}
+.hud-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+.hud-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ios-label-primary);
+  line-height: 1.3;
+  word-break: break-word;
+}
+.hud-sub {
+  font-size: 11px;
+  color: var(--ios-label-secondary);
+  line-height: 1.3;
+}
+.hud-sub.warn {
+  color: var(--ios-orange);
+}
+.pc-rings-box {
+  background: var(--ios-bg-grouped);
+  border: 1px solid var(--ios-separator);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+.hud-block-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+.rings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ring-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+  min-width: 0;
+}
+.ring-orb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 2.5px solid #94a3b8;
+  box-sizing: border-box;
+}
+.ring-chip.tier-white .ring-orb {
+  border-color: #94a3b8;
+  background: rgba(148, 163, 184, 0.16);
+}
+.ring-chip.tier-yellow .ring-orb {
+  border-color: #eab308;
+  background: rgba(234, 179, 8, 0.2);
+  box-shadow: 0 0 6px rgba(234, 179, 8, 0.35);
+}
+.ring-chip.tier-purple .ring-orb {
+  border-color: #9333ea;
+  background: rgba(147, 51, 234, 0.18);
+  box-shadow: 0 0 6px rgba(147, 51, 234, 0.35);
+}
+.ring-chip.tier-black .ring-orb {
+  border-color: #1e293b;
+  background: rgba(30, 41, 59, 0.25);
+  box-shadow: 0 0 6px rgba(30, 41, 59, 0.35);
+}
+.ring-chip.tier-red .ring-orb {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.22);
+  box-shadow: 0 0 7px rgba(239, 68, 68, 0.45);
+}
+.ring-chip.tier-empty {
+  border-style: dashed;
+  opacity: 0.72;
+}
+.ring-chip.tier-empty .ring-orb {
+  border-style: dashed;
+  border-color: #cbd5e1;
+}
+.ring-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.ring-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ring-tier {
+  font-size: 11px;
+  color: var(--ios-label-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pc-currency-bar {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--ios-bg-grouped);
+  border: 1px solid var(--ios-separator);
+}
+.currency-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.currency-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  white-space: nowrap;
+}
+.coin-badge {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffffff;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+.currency-chip.coin-gold .coin-badge {
+  background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+  box-shadow: 0 1px 4px rgba(217, 119, 6, 0.3);
+}
+.currency-chip.coin-silver .coin-badge {
+  background: linear-gradient(135deg, #cbd5e1 0%, #64748b 100%);
+}
+.currency-chip.coin-copper .coin-badge {
+  background: linear-gradient(135deg, #d97706 0%, #92400e 100%);
+}
+.coin-amt {
+  font-variant-numeric: tabular-nums;
+}
+.pc-extra-attrs {
+  padding-top: 2px;
+}
+.left-tabs-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ios-bg-grouped);
+  padding-bottom: 4px;
+}
+.left-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.left-tabs button {
+  white-space: nowrap;
+  padding: 5px 6px;
+}
+.attr-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .attr-row {
   display: flex;
@@ -416,14 +995,88 @@ async function requestDropItem(item: InventoryItem) {
   justify-content: space-between;
   gap: 10px;
   font-size: 13px;
-  padding-top: 7px;
+  padding-top: 6px;
   border-top: 1px solid var(--ios-separator);
+}
+.attr-row:first-child {
+  padding-top: 0;
+  border-top: none;
 }
 .attr-row.stacked {
   flex-direction: column;
   align-items: stretch;
   gap: 3px;
 }
+.char-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.char-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 9999px;
+  border: 1px solid var(--ios-separator);
+  background: var(--ios-bg-grouped);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.char-pill:hover {
+  border-color: var(--ios-accent);
+  background: var(--ios-accent-soft);
+}
+.char-pill-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.char-pill-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.char-pill-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slot-list { display: flex; flex-direction: column; gap: 6px; }
+.slot-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--ios-separator);
+  background: var(--ios-bg-grouped);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slot-item:hover { border-color: var(--ios-accent); }
+.slot-top { display: flex; align-items: center; gap: 6px; }
+.slot-badge { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--ios-accent-soft); color: var(--ios-accent); }
+.slot-label { font-size: 12px; font-weight: 600; color: var(--ios-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot-meta { font-size: 11px; color: var(--ios-label-secondary); font-family: var(--font-mono); }
+.text-link { border: none; background: transparent; color: var(--ios-accent); font-size: 12px; font-weight: 500; padding: 0; }
+.slice-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.slice-tag { font-size: 11px; font-family: var(--font-mono); padding: 2px 7px; border-radius: 6px; background: var(--ios-bg-grouped); border: 1px solid var(--ios-separator); color: var(--ios-label-secondary); }
+.handoff-preview { display: flex; flex-direction: column; gap: 4px; }
+.hp-title { font-size: 12.5px; font-weight: 600; }
+.hp-snap { margin: 0; font-size: 12px; color: var(--ios-label-secondary); }
+.full-btn { width: 100%; }
+.mt-6 { margin-top: 8px; }
 .attr-k {
   color: var(--ios-label-secondary);
   font-size: 12px;

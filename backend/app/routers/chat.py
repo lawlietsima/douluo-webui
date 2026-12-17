@@ -346,6 +346,11 @@ async def chat_stream(req: ChatStreamRequest, request: Request):
                         characters=list(patch_obj.media_intent.get("characters", present_chars)),
                         scene_summary=str(patch_obj.media_intent.get("scene_summary", narrative[:160])),
                         prompt_hint=str(patch_obj.media_intent.get("prompt_hint", "")),
+                        extra={
+                            "branch_id": branch_id,
+                            "rel_dir": f"影像/剧情图/{branch_id}",
+                            "file_prefix": f"ep_{active.episode:02d}_{asst_msg_id}",
+                        },
                     )
                     m_res = await runtime.get_media_provider().generate_image(m_req)
                     media_attachments.append(m_res.model_dump())

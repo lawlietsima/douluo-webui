@@ -141,15 +141,6 @@ function slotBadge(type: string) {
           <span v-for="hit in lastSliceHits" :key="hit" class="slice-tag">{{ hit }}</span>
         </div>
         <div v-else class="empty-hint left">本轮未触发设定切片</div>
-
-        <div class="sub-label mt-10">后台队列</div>
-        <div v-if="tasks.length" class="task-list">
-          <div v-for="t in tasks.slice(0, 5)" :key="t.task_id" class="task-row">
-            <span class="t-label">{{ t.label }}</span>
-            <span class="t-status">{{ t.status }}</span>
-          </div>
-        </div>
-        <div v-else class="empty-hint left">队列空闲</div>
       </div>
     </section>
   </aside>
@@ -336,10 +327,33 @@ function slotBadge(type: string) {
   flex-direction: column;
   gap: 5px;
 }
+.task-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .task-row {
   display: flex;
   justify-content: space-between;
   font-size: 12px;
+}
+.task-thumb-link {
+  display: block;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--ios-separator);
+}
+.task-thumb {
+  display: block;
+  width: 100%;
+  max-height: 160px;
+  object-fit: cover;
+}
+.task-err {
+  font-size: 11px;
+  color: #dc2626;
+  line-height: 1.4;
+  word-break: break-word;
 }
 .t-status {
   color: var(--ios-label-secondary);

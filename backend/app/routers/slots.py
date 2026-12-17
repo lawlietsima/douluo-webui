@@ -88,7 +88,8 @@ async def new_game(req: NewGameRequest):
         raise HTTPException(status_code=400, detail="档案根目录不存在")
     mode = "reset_current" if req.mode == "reset_current" else "new_branch"
     res = runtime.slots.start_new_game(mode=mode, branch_name=req.branch_name)
-    return {"ok": True, **res}
+    cleared_tasks = runtime.task_runner.clear(cancel_running=True)
+    return {"ok": True, "cleared_tasks": cleared_tasks, **res}
 
 
 @router.post("/slots/{slot_id}/load")
