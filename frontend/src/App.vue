@@ -4,7 +4,6 @@ import { storeToRefs } from 'pinia'
 import TopBar from './components/TopBar.vue'
 import LeftPanel from './components/LeftPanel.vue'
 import ChatPane from './components/ChatPane.vue'
-import RightPanel from './components/RightPanel.vue'
 import SlotModal from './components/SlotModal.vue'
 import HandoffConfirmModal from './components/HandoffConfirmModal.vue'
 import SearchHistoryModal from './components/SearchHistoryModal.vue'
@@ -26,7 +25,6 @@ const { active, episodeSettings } = storeToRefs(sessionStore)
 const { handoffSummary, pendingCompaction, compacting } = storeToRefs(slotStore)
 const { toastMessage, toastLevel } = storeToRefs(taskStore)
 
-const rightOpen = ref(false)
 const showSlots = ref(false)
 const showSearch = ref(false)
 const showSettings = ref(false)
@@ -103,11 +101,9 @@ onUnmounted(() => {
 <template>
   <div class="workbench">
     <TopBar
-      :right-open="rightOpen"
       @open-slots="showSlots = true"
       @open-search="showSearch = true"
       @open-settings="showSettings = true"
-      @toggle-right="rightOpen = !rightOpen"
       @trigger-compact="triggerCompact"
     />
 
@@ -116,7 +112,7 @@ onUnmounted(() => {
       <button class="ios-btn ios-btn-primary" @click="showSettings = true">前往设置</button>
     </div>
 
-    <div class="columns" :class="{ 'right-closed': !rightOpen }">
+    <div class="columns">
       <LeftPanel
         @open-slots="showSlots = true"
         @open-handoff-edit="showEditHandoff = true"

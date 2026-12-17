@@ -6,7 +6,6 @@ import {
   FolderOpen,
   GitBranch,
   MapPin,
-  PanelRight,
   Save,
   Search,
   Settings,
@@ -18,15 +17,10 @@ import { useSettingsStore } from '../stores/useSettingsStore'
 import { useSlotStore } from '../stores/useSlotStore'
 import { useTaskStore } from '../stores/useTaskStore'
 
-const props = defineProps<{
-  rightOpen: boolean
-}>()
-
 const emit = defineEmits<{
   (e: 'open-slots'): void
   (e: 'open-search'): void
   (e: 'open-settings'): void
-  (e: 'toggle-right'): void
   (e: 'trigger-compact'): void
 }>()
 
@@ -203,15 +197,6 @@ function dotClass(status: string) {
 
       <button class="ios-btn ios-btn-icon" aria-label="设置" @click="emit('open-settings')">
         <Settings :size="16" :stroke-width="1.75" aria-hidden="true" />
-      </button>
-
-      <button
-        class="ios-btn ios-btn-icon"
-        :class="{ 'ios-btn-soft': props.rightOpen }"
-        aria-label="切换右侧栏"
-        @click="emit('toggle-right')"
-      >
-        <PanelRight :size="16" :stroke-width="1.75" aria-hidden="true" />
       </button>
     </div>
   </header>
