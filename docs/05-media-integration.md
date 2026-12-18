@@ -82,3 +82,58 @@
 - [ ] `STATE_PATCH.media_intent` 触发后台任务时不阻塞主聊天流 `done` 事件，右侧任务面板可实时查看进度并支持取消。
 - [ ] 生成完成后图片/视频自动出现在对应对话卡片的 `media_attachments` 槽位，且刷新页面后持久化可见。
 - [ ] 分支导出（ZIP）时确认不包含超出预期的超大缓存文件或敏感凭证。
+
+---
+
+## 6. ComfyUI 多参考生图落地与踩坑总结
+
+当前项目已完成本地 ComfyUI（`backend/app/providers/media_comfyui.py`）与多模态提示词优化（`backend/app/routers/media_tts.py`）的联调落地，默认生产工作流为 `设定集/workflows/comfyui_qwen21_edit_9step_api.json`（并保留 `comfyui_krea2_ref_api.json` 作为 Krea2 实验模板）。以下为实际联调中验证过的关键经验与踩坑记录：
+
+### 6.1 踩坑记录
+
+1. **参考图槽位顺序决定服装与比例锚点（`<image1>` 最关键）**
+   - `TextEncodeQwenImage21` 以 `<image1>` 作为主编辑锚点，并默认沿用 `<image1>` 的潜空间长宽比。
+   - **正确顺序**：`("sheet", 角色图)` → `<image1>`（`"21"`）、`("face", _脸模)` → `<image2>`（`"22"`）、`("bust", _胸量)` → `<image3>`（`"23"`）。若把局部脸模放 `<image1>`，极易丢失全身服装、饰品和头发长度。
+2. **多模态 LLM 会误从 `<image3>`（胸量图）抄服装与质感**
+   - `_ref_{角色}_胸量` 仅用于参考身材比例，若不在系统提示词中明确禁止，多模态 LLM 会直接描述 `<image3>` 的衣服和摄影质感，从而覆盖 `<image1>` 设定图服装。
+   - 已在 `_optimize_comfyui_prompt` 中强制约束：`NEVER copy clothing, outfit, colors, or photographic style from <image3>`。
+3. **3D CG / 2.5D 虚拟角色容易被拉成真人摄影（Cosplay 脸）**
+   - `qwen_image_2.1_turbo_int8_convrot` 底模以及 `Qwen2.1 一致性无偏移_GH_V1.0`（高权重 `0.45~0.7`）、`bfs_head_v1.1_qwen_2.1` 均带有较强的真人写实先验；直接套用会把 3D CG 角色变成带毛孔/雀斑的真人照片。
+   - **应对**：将 `一致性无偏移_GH_V1.0` 降至 `0.25`，并在 `positive_prompt` 首句由 LLM 显式锁定参考图的渲染媒介（如 `3D CG semi-realistic character render, smooth stylized CG skin, not a real-life photograph`）。
+4. **`bfs_head_v1.1_qwen_2.1` 不适合 3D CG 原地重绘**
+   - 该 LoRA 为真人 `head_swap`（要求 `<image1>` 已经是目标动作/背景），直接接在第一段会锁死原设定图姿势，串联在第二段又会裁成真人摄影大头照，因此正式流未启用。
+5. **Krea2 T2I 底模直接多图参考的局限**
+   - 使用 `Krea2EncodeRebalance`（编辑模板）驱动 Krea2 T2I 底模（如 `MuseByStable_v15Turbo` / `moodyKrea2Mix`）时，多图输入会直接生成**左右分屏拼图**；
+   - 使用 `FL_KreaReference` 对多张不同构图参考图开 `reference_mode: "full"` 会产生**空间重影叠图**；改用 `"context"` 可消除重影但会弱化五官像素还原；
+   - 若后续要用 Krea2 一步高还原参考图生图，需配合 `comfyui-krea2edit` 节点与 `krea2_identity_edit_v1_2.safetensors` 等 Edit LoRA。
+6. **`CFG = 1.0` 下负面提示词不生效**
+   - 9 步 Turbo 工作流（`cfg: 1.0`）下 ComfyUI 会跳过 `negative_prompt` 评估，所有防崩坏、局部露肤与画风限制必须写进 `positive_prompt`；工作流内仍保留基础 `negative_prompt` 以便非 CFG=1 流程合并去重使用。
+7. **修改后端代码后必须重启 `8765` 进程**
+   - 修改 `media_comfyui.py` / `media_tts.py` 并同步到主目录后，需重启 `python -m app.main`，否则线上仍按旧进程代码组装工作流。
+
+---
+
+## 7. 后续如何接入其他 ComfyUI 工作流
+
+如需接入新模型或新工作流（如 Krea2 Identity Edit、Flux2 / Kontext、Qwen 非 Turbo 原版等），按以下步骤操作：
+
+### 7.1 导出与放置工作流
+1. 在 ComfyUI 界面调试通过后，使用 **Save (API Format)** 导出 API JSON（不要直接保存 UI 布局 JSON）。
+2. 将文件保存为 **UTF-8（无 BOM）** 编码，放入 `设定集/workflows/<工作流名称>_api.json`。
+
+### 7.2 节点 ID 约定（尽量保持一致，减少设置改动）
+在导出的 API JSON 中，建议将核心节点保持以下 ID（与前端「设置」及 `media_comfyui.py` 默认值一致）：
+- **参考图 `LoadImage`**：`"21"`（`<image1>` 角色图）、`"22"`（`<image2>` 脸模）、`"23"`（`<image3>` 胸量/补充参考）；若配合缩放节点，使用 `"31"`/`"32"`/`"33"`（`ImageScaleToTotalPixels`）。
+- **正向提示词节点**：通用流使用 `"6"`（支持 `inputs.text` 或 `inputs.prompt`）；`TextEncodeQwenImage21` 类工作流使用 `"11"`（后端会自动识别）。
+- **负面提示词节点**：通用流使用 `"7"`（`inputs.text`）。
+- **采样器与分辨率节点**：`"3"`（`KSampler`，自动注入随机 `seed` 与设置中的 `steps`/`cfg`/`sampler_name`/`scheduler`）、`"5"`（`EmptyLatentImage` 或 `EmptySD3LatentImage`，自动注入设置中的 `width`/`height`）。
+
+### 7.3 后端代码扩展点（仅当新流结构特殊时需要）
+若新工作流包含特殊的参考图接线方式（例如 `Krea2EditGroundedEncode` + `Krea2EditModelPatch`、`ReferenceLatent` 链等），在 `backend/app/providers/media_comfyui.py` 的 `_prepare_workflow` 中补充处理：
+1. **动态裁剪未用参考槽位**：不同角色拥有的参考图数量可能是 1~3 张，需根据 `uploaded_refs` 长度清理多余的 `2x`/`3x` 节点与编码器输入键（避免缺少第 3 张图时 ComfyUI 报 `image3.png` 不存在）。
+2. **提示词 `<imageN>` 标签适配**：支持 `<image1>` 语法的节点（如 Qwen2.1 / Krea2Edit）保留标签；不支持的节点（如 `FL_KreaReferenceGuider`）在注入前自动替换为自然英文指代。
+3. **回传最终提示词供调试**：将最终注入工作流的正/负面文本写入 `req.extra["_final_positive_prompt"]` 和 `req.extra["_final_negative_prompt"]`，确保前端 Debug 悬停面板能正常查看与重试。
+
+### 7.4 切换与验收
+1. 在网页「设置 → 出图配置」中将工作流路径指向新的 `*_api.json`（若使用通用节点 ID `"6"`/`"7"`，无需修改节点 ID；若使用自定义节点 ID，同步填写对应 ID）。
+2. 确认新工作流所需模型与自定义节点在 ComfyUI `/object_info` 中均已就绪后，重启后端并执行一次生图验证尺寸、参考图绑定与生成耗时。
