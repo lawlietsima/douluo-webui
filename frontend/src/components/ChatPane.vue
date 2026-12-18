@@ -58,8 +58,6 @@ const {
   loadingOlder,
   streaming,
   draftInput,
-  channel,
-  oocEphemeral,
   recalledSnippets,
   scrollToBottomTick,
 } = storeToRefs(sessionStore)
@@ -898,25 +896,7 @@ async function copySelectedText() {
               variant="flame-border"
               :active="isActiveStreamMsg(msg, msgIdx)"
             />
-            <div v-if="editingMsgId === msg.msg_id" class="inline-edit-card asst-edit">
-              <textarea
-                v-model="editingText"
-                rows="6"
-                class="edit-textarea"
-                autofocus
-                @keydown="handleEditKeydown($event, msg.msg_id)"
-              />
-              <div class="edit-footer">
-                <span class="edit-hint">Esc 取消 · Ctrl+Enter 保存</span>
-                <div class="edit-btns">
-                  <button class="ios-btn" @click="editingMsgId = null">取消</button>
-                  <button class="ios-btn ios-btn-primary" @click="confirmEdit(msg.msg_id)">保存</button>
-                </div>
-              </div>
-            </div>
-
-            <template v-else>
-              <!-- Structured Scene Time & Location Banner -->
+            <!-- Structured Scene Time & Location Banner -->
               <div
                 v-if="resolveSceneView(msg).header"
                 class="scene-header-banner"
@@ -985,11 +965,10 @@ async function copySelectedText() {
               />
 
               <SvgGameOrnament v-if="msg.ui_block" variant="divider" />
-            </template>
 
             <!-- Structured Interactive UI Card (choices, character creation, actions) -->
             <InteractiveUIBlock
-              v-if="msg.ui_block && editingMsgId !== msg.msg_id"
+              v-if="msg.ui_block"
               :block="msg.ui_block"
               :flush="!msg.content || !msg.content.trim()"
               :disabled="streaming || isHistoricalUiBlock(msgIdx)"
@@ -1140,10 +1119,6 @@ async function copySelectedText() {
                   <Bug :size="12" :stroke-width="1.75" aria-hidden="true" />
                   <span>原始响应</span>
                 </button>
-                <button class="mini-action" title="编辑" @click="startEdit(msg)">
-                  <Pencil :size="12" :stroke-width="1.75" aria-hidden="true" />
-                  <span>编辑</span>
-                </button>
                 <button class="mini-action" title="重生成" @click="sessionStore.regenerateFrom(msg.msg_id)">
                   <RotateCcw :size="12" :stroke-width="1.75" aria-hidden="true" />
                   <span>重生成</span>
@@ -1247,19 +1222,11 @@ async function copySelectedText() {
           v-model="draftInput"
           class="composer-input"
           rows="2"
-          :placeholder="channel === 'ic' ? '输入行动或对白（Enter 发送，Shift+Enter 换行）' : '输入场外指令（Enter 发送，Shift+Enter 换行）'"
+          placeholder="输入行动或对白（Enter 发送，Shift+Enter 换行）"
           @keydown="handleKeydown"
         />
         <div class="composer-toolbar">
           <div class="mode-controls">
-            <div class="ios-segmented">
-              <button :class="{ active: channel === 'ic' }" @click="channel = 'ic'">IC</button>
-              <button :class="{ active: channel === 'ooc' }" @click="channel = 'ooc'">OOC</button>
-            </div>
-            <label v-if="channel === 'ooc'" class="ephemeral-check">
-              <input v-model="oocEphemeral" type="checkbox" />
-              <span>阅后即焚</span>
-            </label>
             <div class="cmd-menu-wrap">
               <button type="button" class="q-pill" @click="cmdMenuOpen = !cmdMenuOpen">
                 <span>快捷指令 ▾</span>
@@ -1272,17 +1239,6 @@ async function copySelectedText() {
                   <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('尺度')">尺度</button>
                   <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('查衣柜')">查衣柜</button>
                   <button class="pop-item" @click="cmdMenuOpen = false; sessionStore.runLocalCommand('帮助')">帮助</button>
-                </div>
-                <div v-if="save?.present_characters?.length" class="cmd-pop-sep">查看在场角色</div>
-                <div v-if="save?.present_characters?.length" class="cmd-pop-grid">
-                  <button
-                    v-for="ch in save.present_characters"
-                    :key="ch"
-                    class="pop-item"
-                    @click="cmdMenuOpen = false; sessionStore.runLocalCommand('查看', ch)"
-                  >
-                    {{ ch }}
-                  </button>
                 </div>
               </div>
             </div>
@@ -2218,9 +2174,6 @@ async function copySelectedText() {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.inline-edit-card.asst-edit {
-  width: 100%;
 }
 .edit-textarea {
   width: 100%;

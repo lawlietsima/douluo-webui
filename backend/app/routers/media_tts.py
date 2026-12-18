@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from ..runtime import runtime
-from ..schemas import MediaRequest, MediaResult, TTSRequest, TriggerMediaRequest
+from ..schemas import DeleteMediaRequest, MediaRequest, MediaResult, TTSRequest, TriggerMediaRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["media_tts_tasks"])
@@ -324,14 +324,27 @@ def _delete_archive_media_file(asset_path: str | None) -> None:
     """Physically delete a superseded media file if it lives safely inside archive_root."""
     if not asset_path or not runtime.archive_exists():
         return
-    try:
-        full_path, norm_rel = runtime.guard.resolve_safe(asset_path)
-        runtime.guard._check_write_allowed(norm_rel)
-        if full_path.is_file():
-            full_path.unlink(missing_ok=True)
-            logger.info("Deleted superseded archive media: %s", norm_rel)
-    except Exception as exc:
-        logger.warning("Skipped deleting old media %s: %s", asset_path, exc)
+    if runtime.slots.delete_media_file(asset_path):
+        logger.info("Deleted superseded archive media: %s", asset_path)
+
+
+@router.post("/media/delete")
+async def delete_media_attachment(req: DeleteMediaRequest):
+    """Delete a generated media attachment from a message and physically remove its file."""
+    runtime.ensure_current()
+    if not runtime.archive_exists():
+        raise HTTPException(status_code=400, detail="当前无有效存档")
+    active = runtime.slots.get_active()
+    ok, removed_path = runtime.slots.remove_media_from_message(
+        active.branch_id,
+        active.session_id,
+        req.msg_id,
+        index=req.index,
+        asset_path=req.asset_path,
+    )
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到对应的媒体附件")
+    return {"ok": True, "deleted_asset_path": removed_path}
 
 
 async def _run_media(

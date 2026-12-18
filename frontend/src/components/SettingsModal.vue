@@ -143,13 +143,13 @@ const themeSkins: Array<{
   },
   {
     id: 'jade',
-    name: '星斗青冥',
-    badge: '秘境',
-    desc: '松烟墨绿秘境底色搭配翡翠灵玉流光，清幽护眼、灵气盎然。',
-    bg: '#071210',
-    card: '#0d1d1a',
-    accent: '#2dd4bf',
-    text: '#e4f2ee',
+    name: '天青素瓷',
+    badge: '清雅',
+    desc: '宋瓷天青淡底搭配素瓷白卡与黛青墨线，清爽护眼、久读不倦。',
+    bg: '#e5ecea',
+    card: '#f4f8f7',
+    accent: '#2c6e60',
+    text: '#1f2b28',
   },
 ]
 
@@ -198,7 +198,7 @@ function selectTheme(id: 'dark' | 'light' | 'jade') {
   localStorage.setItem('douluo_theme', id)
   document.documentElement.dataset.theme = id
   const meta = document.querySelector('meta[name="color-scheme"]')
-  if (meta) meta.setAttribute('content', id === 'light' ? 'light' : 'dark')
+  if (meta) meta.setAttribute('content', id === 'dark' ? 'dark' : 'light')
 }
 
 function handleKeydown(ev: KeyboardEvent) {
