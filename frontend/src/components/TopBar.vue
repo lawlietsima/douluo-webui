@@ -30,6 +30,7 @@ const emit = defineEmits<{
 
 defineProps<{
   rightPanelOpen?: boolean
+  preGame?: boolean
 }>()
 
 const archiveStore = useArchiveStore()
@@ -252,11 +253,12 @@ function dotClass(status: string) {
         </div>
       </div>
 
-      <span class="episode-pill" :class="{ highlight: turnRatio.isSoft }">
+      <span v-if="!preGame" class="episode-pill" :class="{ highlight: turnRatio.isSoft }">
         第{{ active?.episode ?? 1 }}卷 · {{ turnRatio.cur }}/{{ turnRatio.soft }} 轮
       </span>
 
       <button
+        v-if="!preGame"
         class="ios-btn ios-btn-soft compact-btn"
         :disabled="compacting"
         title="归档本卷并开启新会话"
@@ -267,7 +269,7 @@ function dotClass(status: string) {
       </button>
     </div>
 
-    <div class="topbar-center">
+    <div v-if="!preGame" class="topbar-center">
       <div class="scene-compass" :title="`${save?.location || '未加载存档'} ${save?.time_label ? '· ' + save.time_label : ''}`">
         <svg class="compass-star" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <polygon points="8,1 10,6 15,8 10,10 8,15 6,10 1,8 6,6" stroke="currentColor" stroke-width="1.2" fill="currentColor" fill-opacity="0.25" />
@@ -283,16 +285,16 @@ function dotClass(status: string) {
     </div>
 
     <div class="topbar-right">
-      <div class="center-actions">
-        <button class="ios-btn icon-label-btn" title="快速存档 (Ctrl+S)" @click="onQuickSave">
+      <div v-if="!preGame || showClearHistory" class="center-actions">
+        <button v-if="!preGame" class="ios-btn icon-label-btn" title="快速存档 (Ctrl+S)" @click="onQuickSave">
           <Save :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span class="btn-text">存盘</span>
         </button>
-        <button class="ios-btn icon-label-btn" title="存读档管理" @click="emit('open-slots')">
+        <button v-if="!preGame" class="ios-btn icon-label-btn" title="存读档管理" @click="emit('open-slots')">
           <FolderOpen :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span class="btn-text">存读档</span>
         </button>
-        <button class="ios-btn icon-label-btn" title="往卷检索" @click="emit('open-search')">
+        <button v-if="!preGame" class="ios-btn icon-label-btn" title="往卷检索" @click="emit('open-search')">
           <Search :size="14" :stroke-width="1.75" aria-hidden="true" />
           <span class="btn-text">往卷</span>
         </button>
@@ -308,7 +310,7 @@ function dotClass(status: string) {
         </button>
       </div>
 
-      <div class="hud-divider" aria-hidden="true" />
+      <div v-if="!preGame" class="hud-divider" aria-hidden="true" />
 
       <div class="status-dots">
         <span class="status-chip" :title="`LLM: ${services.llm.message}`">
@@ -325,7 +327,7 @@ function dotClass(status: string) {
         </span>
       </div>
 
-      <div class="token-meter" :title="tokenTooltip">
+      <div v-if="!preGame" class="token-meter" :title="tokenTooltip">
         <div class="token-track">
           <div class="token-fill" :style="{ width: `${tokenPercent}%` }" />
         </div>
@@ -335,6 +337,7 @@ function dotClass(status: string) {
       </div>
 
       <button
+        v-if="!preGame"
         class="ios-btn ios-btn-icon right-toggle-btn"
         :class="{ active: rightPanelOpen }"
         title="切换世界态势与在场人物面板"

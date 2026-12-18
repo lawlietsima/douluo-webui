@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Home,
   Image as ImageIcon,
   Palette,
   Radar,
@@ -20,7 +21,14 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useSettingsStore } from '../stores/useSettingsStore'
 import { useTaskStore } from '../stores/useTaskStore'
 
-const emit = defineEmits<{ (e: 'close'): void }>()
+defineProps<{
+  inGame?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'return-to-title'): void
+}>()
 
 const settingsStore = useSettingsStore()
 const sessionStore = useSessionStore()
@@ -1203,6 +1211,15 @@ async function saveAll() {
           <span class="footer-theme-chip">当前皮肤：{{ activeSkinName }}</span>
         </div>
         <div class="footer-btns">
+          <button
+            v-if="inGame"
+            type="button"
+            class="ios-btn return-title-btn"
+            @click="emit('return-to-title')"
+          >
+            <Home :size="14" :stroke-width="1.85" aria-hidden="true" />
+            <span>返回主菜单</span>
+          </button>
           <button type="button" class="ios-btn" @click="emit('close')">取消</button>
           <button type="submit" class="ios-btn ios-btn-primary save-btn" :disabled="saving">
             {{ saving ? '保存中…' : '保存设置' }}
@@ -2107,6 +2124,18 @@ async function saveAll() {
 
 .footer-theme-chip {
   color: var(--ios-label-secondary);
+}
+
+.return-title-btn {
+  border-color: var(--ios-separator-strong);
+  color: var(--ios-accent);
+  background: var(--ios-accent-soft);
+  font-weight: 600;
+}
+
+.return-title-btn:hover {
+  border-color: var(--ios-accent);
+  filter: brightness(1.05);
 }
 
 .footer-btns {

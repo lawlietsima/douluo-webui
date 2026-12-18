@@ -608,13 +608,13 @@ async function copySelectedText() {
         <polygon points="200,12 222,178 388,200 222,222 200,388 178,222 12,200 178,178" stroke="currentColor" stroke-width="0.7" />
         <polygon points="67,67 190,174 333,67 226,190 333,333 210,226 67,333 174,210" stroke="currentColor" stroke-width="0.5" opacity="0.6" />
       </svg>
-    <div
-      ref="scrollEl"
-      class="chat-stream"
-      @scroll="onScroll"
-      @mouseup="updateSelectionMenu"
-      @keyup="updateSelectionMenu"
-    >
+      <div
+        ref="scrollEl"
+        class="chat-stream"
+        @scroll="onScroll"
+        @mouseup="updateSelectionMenu"
+        @keyup="updateSelectionMenu"
+      >
       <div v-if="(active?.episode || 1) > 1 && archivedEpisodes.every((e) => e.episode > 1)" class="load-older-bar">
         <button class="ios-btn" :disabled="loadingOlder" @click="sessionStore.loadPreviousEpisode()">
           <ArrowUp :size="13" :stroke-width="1.75" aria-hidden="true" />
@@ -743,21 +743,6 @@ async function copySelectedText() {
         <span class="div-label">第 {{ active?.episode }} 卷会话</span>
         <button class="div-link" @click="emit('open-handoff-edit')">查看/微调上卷纪要</button>
         <span class="div-line" />
-      </div>
-
-      <!-- Empty Fresh Save Guided Opening Button -->
-      <div
-        v-if="messages.length === 0 && archivedEpisodes.length === 0"
-        class="opening-card ios-card"
-      >
-        <div class="opening-title">当前为空白新档（第 1 卷 · T0）</div>
-        <button
-          class="ios-btn ios-btn-primary"
-          :disabled="streaming"
-          @click="sessionStore.sendMessage('开始游戏', 'ic')"
-        >
-          开始游戏
-        </button>
       </div>
 
       <!-- Active Episode Messages -->

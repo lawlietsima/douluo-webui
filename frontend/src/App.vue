@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import TopBar from './components/TopBar.vue'
 import LeftPanel from './components/LeftPanel.vue'
 import ChatPane from './components/ChatPane.vue'
 import RightPanel from './components/RightPanel.vue'
+import GameStartScreen from './components/GameStartScreen.vue'
+import OpeningLoadingScreen from './components/OpeningLoadingScreen.vue'
 import SlotModal from './components/SlotModal.vue'
 import HandoffConfirmModal from './components/HandoffConfirmModal.vue'
 import SearchHistoryModal from './components/SearchHistoryModal.vue'
@@ -23,15 +25,72 @@ const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
 const { archiveExists, archiveRoot, conflicts } = storeToRefs(archiveStore)
-const { active, episodeSettings } = storeToRefs(sessionStore)
-const { handoffSummary, pendingCompaction, compacting } = storeToRefs(slotStore)
+const { active, messages, archivedEpisodes, episodeSettings, streaming } = storeToRefs(sessionStore)
+const { branches, slots, handoffSummary, pendingCompaction, compacting } = storeToRefs(slotStore)
 const { toastMessage, toastLevel } = storeToRefs(taskStore)
 
+const SESSION_KEY = 'douluo_in_game_session'
+const hasTabSession = typeof window !== 'undefined' && window.sessionStorage.getItem(SESSION_KEY) === '1'
+
+const showMainMenu = ref(!hasTabSession)
+const openingLoading = ref(false)
+const slotModalNewGame = ref(false)
 const showSlots = ref(false)
 const showSearch = ref(false)
 const showSettings = ref(false)
 const showEditHandoff = ref(false)
 const rightPanelOpen = ref(false)
+
+const hasActiveGame = computed(
+  () =>
+    messages.value.length > 0 ||
+    archivedEpisodes.value.length > 0 ||
+    (active.value?.total_turn ?? 0) > 0,
+)
+
+const activeBranchName = computed(() => {
+  const curId = active.value?.branch_id || 'main'
+  const found = branches.value.find((b) => b.branch_id === curId)
+  return found?.name || '主线'
+})
+
+function enterGameSession() {
+  sessionStorage.setItem(SESSION_KEY, '1')
+  showMainMenu.value = false
+}
+
+function returnToMainMenu() {
+  showSettings.value = false
+  sessionStorage.removeItem(SESSION_KEY)
+  showMainMenu.value = true
+}
+
+async function startOpeningWithLoading() {
+  enterGameSession()
+  openingLoading.value = true
+  try {
+    await sessionStore.sendMessage('开始游戏', 'ic')
+  } finally {
+    openingLoading.value = false
+  }
+}
+
+function onStartGameFromMenu() {
+  if (hasActiveGame.value) {
+    slotModalNewGame.value = true
+    showSlots.value = true
+    return
+  }
+  startOpeningWithLoading()
+}
+
+function onCancelOpeningLoading() {
+  sessionStore.stopStreaming()
+  openingLoading.value = false
+  if (!hasActiveGame.value) {
+    returnToMainMenu()
+  }
+}
 
 async function triggerCompact() {
   try {
@@ -78,11 +137,29 @@ async function onResolveConflict(strategy: 'reload' | 'overwrite') {
 
 function onGlobalKeydown(ev: KeyboardEvent) {
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+    if (showMainMenu.value) return
     ev.preventDefault()
     slotStore
       .saveManualSlot()
       .then((m) => taskStore.notify(`已保存槽位：${m.slot_id}`, 'info'))
       .catch((e) => taskStore.notify(e.message || '保存失败', 'error'))
+    return
+  }
+
+  if (ev.key === 'Escape' && !ev.defaultPrevented) {
+    // 主菜单不通过 Esc 唤起设置；仅在游戏内且无其他弹窗时唤起
+    if (showMainMenu.value || openingLoading.value) return
+    if (
+      !showSettings.value &&
+      !showSlots.value &&
+      !showSearch.value &&
+      !showEditHandoff.value &&
+      !pendingCompaction.value &&
+      !conflicts.value.length
+    ) {
+      ev.preventDefault()
+      showSettings.value = true
+    }
   }
 }
 
@@ -91,6 +168,10 @@ onMounted(async () => {
   try {
     await sessionStore.refreshAllState()
     await taskStore.refreshTasks()
+    if (hasTabSession && !hasActiveGame.value) {
+      sessionStorage.removeItem(SESSION_KEY)
+      showMainMenu.value = true
+    }
   } catch (err: any) {
     taskStore.notify(err.message || '初始化加载失败', 'error')
   }
@@ -104,8 +185,9 @@ onUnmounted(() => {
 <template>
   <div class="workbench">
     <TopBar
+      v-if="!showMainMenu"
       :right-panel-open="rightPanelOpen"
-      @open-slots="showSlots = true"
+      @open-slots="slotModalNewGame = false; showSlots = true"
       @open-search="showSearch = true"
       @open-settings="showSettings = true"
       @trigger-compact="triggerCompact"
@@ -117,10 +199,24 @@ onUnmounted(() => {
       <button class="ios-btn ios-btn-primary" @click="showSettings = true">前往设置</button>
     </div>
 
-    <div class="columns">
+    <GameStartScreen
+      v-if="showMainMenu"
+      :branch-name="activeBranchName"
+      :slot-count="slots.length"
+      :has-active-game="hasActiveGame"
+      :active-episode="active?.episode ?? 1"
+      :active-turn="active?.episode_turn ?? 0"
+      :streaming="streaming"
+      @continue-game="enterGameSession"
+      @start-game="onStartGameFromMenu"
+      @open-slots="slotModalNewGame = false; showSlots = true"
+      @open-settings="showSettings = true"
+    />
+
+    <div v-else class="columns">
       <LeftPanel />
       <ChatPane
-        @open-slots="showSlots = true"
+        @open-slots="slotModalNewGame = false; showSlots = true"
         @open-handoff-edit="showEditHandoff = true"
       />
       <div
@@ -131,16 +227,31 @@ onUnmounted(() => {
       />
       <div class="right-panel-slot" :class="{ 'drawer-open': rightPanelOpen }">
         <RightPanel
-          @open-slots="showSlots = true; rightPanelOpen = false"
+          @open-slots="slotModalNewGame = false; showSlots = true; rightPanelOpen = false"
           @open-handoff-edit="showEditHandoff = true; rightPanelOpen = false"
         />
       </div>
     </div>
 
+    <!-- Full-screen Opening Generation Loading Overlay -->
+    <OpeningLoadingScreen v-if="openingLoading" @cancel="onCancelOpeningLoading" />
+
     <!-- Modals -->
-    <SlotModal v-if="showSlots" @close="showSlots = false" />
+    <SlotModal
+      v-if="showSlots"
+      :in-game="!showMainMenu"
+      :initial-new-game="slotModalNewGame"
+      @close="showSlots = false; slotModalNewGame = false"
+      @game-loaded="enterGameSession"
+      @new-game-started="(autoOpen) => autoOpen ? startOpeningWithLoading() : enterGameSession()"
+    />
     <SearchHistoryModal v-if="showSearch" @close="showSearch = false" />
-    <SettingsModal v-if="showSettings" @close="showSettings = false" />
+    <SettingsModal
+      v-if="showSettings"
+      :in-game="!showMainMenu"
+      @close="showSettings = false"
+      @return-to-title="returnToMainMenu"
+    />
 
     <HandoffConfirmModal
       v-if="pendingCompaction"
@@ -215,6 +326,9 @@ onUnmounted(() => {
   grid-template-rows: minmax(0, 1fr);
   position: relative;
 }
+.columns.is-pregame {
+  grid-template-columns: minmax(0, 1fr);
+}
 .right-panel-slot {
   min-height: 0;
   height: 100%;
@@ -226,6 +340,9 @@ onUnmounted(() => {
 @media (max-width: 1240px) {
   .columns {
     grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .columns.is-pregame {
+    grid-template-columns: minmax(0, 1fr);
   }
   .right-drawer-backdrop {
     display: block;
@@ -252,6 +369,9 @@ onUnmounted(() => {
 @media (max-width: 900px) {
   .columns {
     grid-template-columns: 248px minmax(0, 1fr);
+  }
+  .columns.is-pregame {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .ios-toast {
