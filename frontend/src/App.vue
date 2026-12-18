@@ -218,6 +218,7 @@ onUnmounted(() => {
       <ChatPane
         @open-slots="slotModalNewGame = false; showSlots = true"
         @open-handoff-edit="showEditHandoff = true"
+        @start-opening="startOpeningWithLoading"
       />
       <div
         v-if="rightPanelOpen"

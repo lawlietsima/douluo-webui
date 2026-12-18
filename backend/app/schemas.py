@@ -325,6 +325,7 @@ class SaveSlotRequest(BaseModel):
 class LoadSlotRequest(BaseModel):
     mode: Literal["fork", "overwrite"] = "fork"
     branch_name: str | None = None
+    branch_id: str | None = None
 
 
 class CommitEpisodeRequest(BaseModel):

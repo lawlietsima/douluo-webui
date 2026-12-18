@@ -57,9 +57,23 @@ async def update_handoff(req: UpdateHandoffRequest):
 
 
 @router.get("/slots")
-async def list_slots(branch_id: str | None = Query(default=None)):
+async def list_slots(
+    branch_id: str | None = Query(default=None),
+    all: bool = Query(default=False),
+):
     runtime.ensure_current()
     active = runtime.slots.get_active()
+    if all:
+        branches = runtime.slots.list_branches()
+        all_slots = []
+        for b in branches:
+            all_slots.extend(runtime.slots.list_slots(b.branch_id))
+        all_slots.sort(key=lambda s: s.created_at, reverse=True)
+        return {
+            "branch_id": active.branch_id,
+            "branches": [b.model_dump() for b in branches],
+            "slots": [s.model_dump() for s in all_slots],
+        }
     bid = branch_id or active.branch_id
     return {"branch_id": bid, "slots": [s.model_dump() for s in runtime.slots.list_slots(bid)]}
 
@@ -96,17 +110,22 @@ async def new_game(req: NewGameRequest):
 async def load_slot(slot_id: str, req: LoadSlotRequest):
     runtime.ensure_current()
     try:
-        res = runtime.slots.load_slot(slot_id, mode=req.mode, branch_name=req.branch_name)
+        res = runtime.slots.load_slot(
+            slot_id,
+            mode=req.mode,
+            branch_name=req.branch_name,
+            branch_id=req.branch_id,
+        )
         return {"ok": True, **res}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.delete("/slots/{slot_id}")
-async def delete_slot(slot_id: str):
+async def delete_slot(slot_id: str, branch_id: str | None = Query(default=None)):
     runtime.ensure_current()
     try:
-        runtime.slots.delete_slot(slot_id)
+        runtime.slots.delete_slot(slot_id, branch_id=branch_id)
         return {"ok": True, "deleted": slot_id}
     except ForbiddenPathError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

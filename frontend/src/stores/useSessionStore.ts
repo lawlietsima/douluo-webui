@@ -65,6 +65,9 @@ export const useSessionStore = defineStore('session', () => {
     archivedEpisodes.value = []
     if (data.token_estimate) tokenEstimate.value = data.token_estimate
     if (data.episode_settings) episodeSettings.value = data.episode_settings
+    if ((active.value?.episode_turn ?? 0) < episodeSettings.value.soft_turn_limit) {
+      episodeHint.value = 'none'
+    }
 
     const lastAsst = [...messages.value].reverse().find((m) => m.role === 'assistant')
     lastSliceHits.value = lastAsst?.slice_hits || []

@@ -6,6 +6,7 @@ import type { BranchMeta, EpisodeSummary, SlotMeta, VolumeEntry } from '../types
 export const useSlotStore = defineStore('slot', () => {
   const branches = ref<BranchMeta[]>([])
   const slots = ref<SlotMeta[]>([])
+  const allSlots = ref<SlotMeta[]>([])
   const volumes = ref<VolumeEntry[]>([])
   const handoffSummary = ref<EpisodeSummary | null>(null)
   const pendingCompaction = ref<EpisodeSummary | null>(null)
@@ -19,6 +20,15 @@ export const useSlotStore = defineStore('slot', () => {
     handoffSummary.value = data.handoff_summary || null
   }
 
+  async function fetchAllSlots() {
+    const res = await apiRequest('/api/slots?all=true')
+    if (Array.isArray(res.branches)) {
+      branches.value = res.branches
+    }
+    allSlots.value = res.slots || []
+    return allSlots.value
+  }
+
   async function saveManualSlot(label?: string, note = '') {
     const res = await apiRequest('/api/slots/save', {
       method: 'POST',
@@ -26,20 +36,39 @@ export const useSlotStore = defineStore('slot', () => {
     })
     if (res.slot) {
       slots.value = [res.slot, ...slots.value.filter((s) => s.slot_id !== res.slot.slot_id)]
+      allSlots.value = [
+        res.slot,
+        ...allSlots.value.filter(
+          (s) => !(s.slot_id === res.slot.slot_id && s.branch_id === res.slot.branch_id),
+        ),
+      ]
     }
     return res.slot as SlotMeta
   }
 
-  async function loadSlot(slotId: string, mode: 'fork' | 'overwrite', branchName?: string) {
+  async function loadSlot(
+    slotId: string,
+    mode: 'fork' | 'overwrite',
+    branchName?: string,
+    branchId?: string,
+  ) {
     return await apiRequest(`/api/slots/${slotId}/load`, {
       method: 'POST',
-      body: JSON.stringify({ mode, branch_name: branchName }),
+      body: JSON.stringify({ mode, branch_name: branchName, branch_id: branchId }),
     })
   }
 
-  async function deleteSlot(slotId: string) {
-    await apiRequest(`/api/slots/${slotId}`, { method: 'DELETE' })
-    slots.value = slots.value.filter((s) => s.slot_id !== slotId)
+  async function deleteSlot(slotId: string, branchId?: string) {
+    const q = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ''
+    await apiRequest(`/api/slots/${slotId}${q}`, { method: 'DELETE' })
+    if (!branchId) {
+      slots.value = slots.value.filter((s) => s.slot_id !== slotId)
+    } else {
+      slots.value = slots.value.filter((s) => !(s.slot_id === slotId && s.branch_id === branchId))
+    }
+    allSlots.value = allSlots.value.filter(
+      (s) => !(s.slot_id === slotId && (!branchId || s.branch_id === branchId)),
+    )
   }
 
   async function startNewGame(mode: 'new_branch' | 'reset_current', branchName?: string) {
@@ -103,12 +132,14 @@ export const useSlotStore = defineStore('slot', () => {
   return {
     branches,
     slots,
+    allSlots,
     volumes,
     handoffSummary,
     pendingCompaction,
     compacting,
     compactionError,
     hydrate,
+    fetchAllSlots,
     saveManualSlot,
     loadSlot,
     deleteSlot,

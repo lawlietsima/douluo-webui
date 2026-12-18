@@ -39,9 +39,10 @@ const sessionStore = useSessionStore()
 const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
-const { active } = storeToRefs(sessionStore)
-const { slots } = storeToRefs(slotStore)
+const { active, streaming } = storeToRefs(sessionStore)
+const { branches, slots, allSlots } = storeToRefs(slotStore)
 
+const selectedBranchId = ref<string>('all')
 const filterType = ref<'all' | 'auto_episode' | 'manual'>('all')
 const showCreateSave = ref(false)
 const newLabel = ref('')
@@ -53,10 +54,30 @@ const newBranchName = ref('')
 const autoStartOpening = ref(true)
 const fileInput = ref<HTMLInputElement | null>(null)
 
-const filteredSlots = computed(() => {
-  if (filterType.value === 'all') return slots.value
-  return slots.value.filter((s) => s.slot_type === filterType.value)
+const displayBranches = computed(() => {
+  if (branches.value.length > 0) return branches.value
+  return [{ branch_id: active.value?.branch_id || 'main', name: '主线', created_at: '' }]
 })
+
+const selectedBranchObj = computed(() =>
+  displayBranches.value.find((b) => b.branch_id === selectedBranchId.value) || null,
+)
+
+const baseSlots = computed(() => (allSlots.value.length > 0 ? allSlots.value : slots.value))
+
+const branchFilteredSlots = computed(() => {
+  if (selectedBranchId.value === 'all') return baseSlots.value
+  return baseSlots.value.filter((s) => s.branch_id === selectedBranchId.value)
+})
+
+const filteredSlots = computed(() => {
+  if (filterType.value === 'all') return branchFilteredSlots.value
+  return branchFilteredSlots.value.filter((s) => s.slot_type === filterType.value)
+})
+
+function branchNameOf(branchId: string) {
+  return displayBranches.value.find((b) => b.branch_id === branchId)?.name || branchId
+}
 
 function slotTypeLabel(t: string) {
   if (t === 'manual') return '手动存档'
@@ -81,6 +102,7 @@ function handleKeydown(ev: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  slotStore.fetchAllSlots().catch(() => {})
 })
 
 onUnmounted(() => {
@@ -102,7 +124,7 @@ async function createManualSave() {
 function openLoadConfirm(slot: SlotMeta) {
   showNewGameConfirm.value = false
   confirmLoadSlot.value = slot
-  forkBranchName.value = `分支 · ${slot.label.slice(0, 14)}`
+  forkBranchName.value = `新周目 · ${slot.label.slice(0, 14)}`
 }
 
 async function executeLoad(mode: 'fork' | 'overwrite') {
@@ -112,10 +134,11 @@ async function executeLoad(mode: 'fork' | 'overwrite') {
       confirmLoadSlot.value.slot_id,
       mode,
       mode === 'fork' ? forkBranchName.value.trim() || undefined : undefined,
+      confirmLoadSlot.value.branch_id,
     )
     await sessionStore.refreshAllState()
     confirmLoadSlot.value = null
-    taskStore.notify(mode === 'fork' ? '已基于该存档开启新分支' : '已在当前分支读档覆盖', 'info')
+    taskStore.notify(mode === 'fork' ? '已基于该存档开启新周目' : '已读取存档并切换至该时间线', 'info')
     emit('game-loaded')
     emit('close')
   } catch (err: any) {
@@ -136,16 +159,66 @@ async function executeNewGame(mode: 'new_branch' | 'reset_current') {
     showNewGameConfirm.value = false
     emit('new-game-started', shouldAutoOpen)
     emit('close')
-    taskStore.notify(mode === 'new_branch' ? '已新建空白分支开新档' : '已清空当前分支重开', 'info')
+    taskStore.notify(mode === 'new_branch' ? '已开启新周目' : '已清空当前周目重开', 'info')
   } catch (err: any) {
     taskStore.notify(err.message || '开新档失败', 'error')
   }
 }
 
-async function removeSlot(slotId: string) {
+async function switchToWorldline(branchId: string) {
+  if (!branchId || branchId === active.value?.branch_id) return
+  if (streaming.value) {
+    taskStore.notify('当前正在推演中，请先停止生成后再切换周目', 'warning')
+    return
+  }
   try {
-    await slotStore.deleteSlot(slotId)
-    if (confirmLoadSlot.value?.slot_id === slotId) confirmLoadSlot.value = null
+    await slotStore.switchBranch(branchId)
+    await sessionStore.refreshAllState()
+    taskStore.notify(`已切换至「${branchNameOf(branchId)}」`, 'info')
+    emit('game-loaded')
+    emit('close')
+  } catch (err: any) {
+    taskStore.notify(err.message || '切换周目失败', 'error')
+  }
+}
+
+async function removeWorldline(branch: { branch_id: string; name: string }) {
+  if (branch.branch_id === 'main') return
+  if (streaming.value) {
+    taskStore.notify('当前正在推演中，请先停止生成后再删除周目', 'warning')
+    return
+  }
+  const isCurrent = branch.branch_id === active.value?.branch_id
+  const msg = isCurrent
+    ? `确认彻底删除当前周目「${branch.name}」吗？\n该周目下的对话历史、背包与存档都会被移除，并自动切回主线。`
+    : `确认彻底删除周目「${branch.name}」吗？\n该周目下的对话历史、背包与存档都会被移除且无法恢复。`
+  const ok = await taskStore.confirm({
+    title: '删除周目存档',
+    message: msg,
+    confirmText: '彻底删除',
+    cancelText: '取消',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    await slotStore.deleteBranch(branch.branch_id)
+    if (selectedBranchId.value === branch.branch_id) {
+      selectedBranchId.value = 'all'
+    }
+    await sessionStore.refreshAllState()
+    await slotStore.fetchAllSlots()
+    taskStore.notify(`已删除周目「${branch.name}」`, 'info')
+  } catch (err: any) {
+    taskStore.notify(err.message || '删除周目失败', 'error')
+  }
+}
+
+async function removeSlot(slot: SlotMeta) {
+  try {
+    await slotStore.deleteSlot(slot.slot_id, slot.branch_id)
+    if (confirmLoadSlot.value?.slot_id === slot.slot_id && confirmLoadSlot.value?.branch_id === slot.branch_id) {
+      confirmLoadSlot.value = null
+    }
     taskStore.notify('已移除该存档', 'info')
   } catch (err: any) {
     taskStore.notify(err.message || '删除失败', 'error')
@@ -153,7 +226,7 @@ async function removeSlot(slotId: string) {
 }
 
 function exportBranch() {
-  const bid = active.value?.branch_id || 'main'
+  const bid = selectedBranchId.value !== 'all' ? selectedBranchId.value : active.value?.branch_id || 'main'
   window.open(`/api/export/branch?branch_id=${encodeURIComponent(bid)}`, '_blank')
 }
 
@@ -163,7 +236,8 @@ async function onImportFile(ev: Event) {
   try {
     const res = await slotStore.importBranchZip(files[0])
     await sessionStore.refreshAllState()
-    taskStore.notify(`已导入分支：${res.branch?.name || ''}`, 'info')
+    await slotStore.fetchAllSlots()
+    taskStore.notify(`已导入周目：${res.branch?.name || ''}`, 'info')
   } catch (err: any) {
     taskStore.notify(err.message || '导入失败', 'error')
   } finally {
@@ -184,8 +258,8 @@ async function onImportFile(ev: Event) {
             <BookMarked :size="17" :stroke-width="1.9" />
           </div>
           <div>
-            <h2 id="archive-modal-title" class="header-title">时空卷宗 · 存读档</h2>
-            <p class="header-subtitle">择一卷记忆石碑继续旅程，或开辟新的平行时间线</p>
+            <h2 id="archive-modal-title" class="header-title">时空卷宗 · 存档与新游戏</h2>
+            <p class="header-subtitle">统一管理所有周目与存档记录，随时继续旅程或开启新局</p>
           </div>
         </div>
 
@@ -205,13 +279,13 @@ async function onImportFile(ev: Event) {
             @click="confirmLoadSlot = null; showNewGameConfirm = !showNewGameConfirm"
           >
             <FilePlus2 :size="14" :stroke-width="1.85" aria-hidden="true" />
-            <span>开新档</span>
+            <span>新游戏</span>
           </button>
-          <button type="button" class="arch-btn" title="导出当前分支" @click="exportBranch">
+          <button type="button" class="arch-btn" title="导出存档包" @click="exportBranch">
             <Download :size="14" :stroke-width="1.85" aria-hidden="true" />
             <span>导出</span>
           </button>
-          <button type="button" class="arch-btn" title="导入分支压缩包" @click="fileInput?.click()">
+          <button type="button" class="arch-btn" title="导入存档压缩包" @click="fileInput?.click()">
             <Upload :size="14" :stroke-width="1.85" aria-hidden="true" />
             <span>导入</span>
           </button>
@@ -247,14 +321,14 @@ async function onImportFile(ev: Event) {
 
         <!-- New Game Confirmation Banner -->
         <div v-if="showNewGameConfirm" class="panel-box new-game-panel">
-          <div class="panel-title">开辟新局（重置为第 1 卷 · T0）</div>
+          <div class="panel-title">开启新游戏（重置为第 1 卷 · T0）</div>
           <div class="panel-desc">
             重开前会自动将当前进度备份至「读档前保护」槽位，不会丢失既有探索。
           </div>
           <input
             v-model="newBranchName"
             class="ios-input"
-            placeholder="新分支名称（可选，仅新建分支模式生效）"
+            placeholder="新周目名称（可选，仅新建周目模式生效）"
           />
           <label class="chk-inline">
             <input v-model="autoStartOpening" type="checkbox" />
@@ -263,11 +337,11 @@ async function onImportFile(ev: Event) {
           <div class="panel-actions">
             <button type="button" class="arch-btn arch-btn-gold" @click="executeNewGame('new_branch')">
               <GitFork :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>新建空白分支开新档（推荐）</span>
+              <span>新建空白周目（推荐）</span>
             </button>
             <button type="button" class="arch-btn arch-btn-danger" @click="executeNewGame('reset_current')">
               <RotateCcw :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>清空当前分支重开</span>
+              <span>清空当前周目重开</span>
             </button>
             <button type="button" class="arch-btn" @click="showNewGameConfirm = false">取消</button>
           </div>
@@ -276,20 +350,69 @@ async function onImportFile(ev: Event) {
         <!-- Load Mode Confirmation Banner -->
         <div v-if="confirmLoadSlot" class="panel-box load-confirm-panel">
           <div class="panel-title">
-            读取档案：{{ confirmLoadSlot.label }}（第 {{ confirmLoadSlot.episode }} 卷 · {{ confirmLoadSlot.turn_range }}）
+            读取存档：{{ confirmLoadSlot.label }}（{{ branchNameOf(confirmLoadSlot.branch_id) }} · 第 {{ confirmLoadSlot.episode }} 卷 · {{ confirmLoadSlot.turn_range }}）
           </div>
-          <div class="panel-desc">读档前将自动备份当前状态，可选择开辟新分支或直接覆盖当前分支。</div>
-          <input v-model="forkBranchName" class="ios-input" placeholder="新分支名称" />
+          <div class="panel-desc">读档前将自动备份当前状态，可选择基于此档开启新周目，或直接恢复该周目进度。</div>
+          <input v-model="forkBranchName" class="ios-input" placeholder="新周目名称" />
           <div class="panel-actions">
             <button type="button" class="arch-btn arch-btn-gold" @click="executeLoad('fork')">
               <GitFork :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>开启新分支继续（推荐）</span>
+              <span>开启新周目继续（推荐）</span>
             </button>
             <button type="button" class="arch-btn arch-btn-danger" @click="executeLoad('overwrite')">
               <RotateCcw :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>覆盖当前分支</span>
+              <span>恢复并覆盖该周目</span>
             </button>
             <button type="button" class="arch-btn" @click="confirmLoadSlot = null">取消</button>
+          </div>
+        </div>
+
+        <!-- Worldline / Playthrough Selector -->
+        <div v-if="displayBranches.length > 1" class="worldline-bar">
+          <div class="worldline-chips">
+            <button
+              type="button"
+              class="wl-chip"
+              :class="{ active: selectedBranchId === 'all' }"
+              @click="selectedBranchId = 'all'"
+            >
+              全部周目 ({{ baseSlots.length }})
+            </button>
+            <button
+              v-for="b in displayBranches"
+              :key="b.branch_id"
+              type="button"
+              class="wl-chip"
+              :class="{ active: selectedBranchId === b.branch_id }"
+              @click="selectedBranchId = b.branch_id"
+            >
+              <span>{{ b.name }}</span>
+              <span v-if="b.branch_id === (active?.branch_id || 'main')" class="wl-cur-tag">当前</span>
+            </button>
+          </div>
+          <div
+            v-if="selectedBranchObj"
+            class="worldline-actions"
+          >
+            <button
+              v-if="selectedBranchObj.branch_id !== (active?.branch_id || 'main')"
+              type="button"
+              class="arch-btn arch-btn-gold"
+              @click="switchToWorldline(selectedBranchObj.branch_id)"
+            >
+              <Play :size="12" :stroke-width="2" fill="currentColor" aria-hidden="true" />
+              <span>继续此周目</span>
+            </button>
+            <button
+              v-if="selectedBranchObj.branch_id !== 'main'"
+              type="button"
+              class="arch-btn arch-btn-icon-danger"
+              title="删除该周目"
+              aria-label="删除该周目"
+              @click="removeWorldline(selectedBranchObj)"
+            >
+              <Trash2 :size="14" :stroke-width="1.8" aria-hidden="true" />
+            </button>
           </div>
         </div>
 
@@ -297,7 +420,7 @@ async function onImportFile(ev: Event) {
         <div class="filter-bar">
           <div class="ios-segmented">
             <button type="button" :class="{ active: filterType === 'all' }" @click="filterType = 'all'">
-              全部卷宗 ({{ slots.length }})
+              全部存档 ({{ branchFilteredSlots.length }})
             </button>
             <button type="button" :class="{ active: filterType === 'auto_episode' }" @click="filterType = 'auto_episode'">
               自动结卷
@@ -312,9 +435,9 @@ async function onImportFile(ev: Event) {
         <div class="tablets-list">
           <article
             v-for="sl in filteredSlots"
-            :key="sl.slot_id"
+            :key="`${sl.branch_id}:${sl.slot_id}`"
             class="tablet-card"
-            :class="{ selected: confirmLoadSlot?.slot_id === sl.slot_id }"
+            :class="{ selected: confirmLoadSlot?.slot_id === sl.slot_id && confirmLoadSlot?.branch_id === sl.branch_id }"
           >
             <!-- Left Volume Medallion -->
             <div class="tablet-medallion" aria-hidden="true">
@@ -326,6 +449,9 @@ async function onImportFile(ev: Event) {
             <div class="tablet-main">
               <div class="tablet-head">
                 <span class="type-badge" :class="sl.slot_type">{{ slotTypeLabel(sl.slot_type) }}</span>
+                <span v-if="displayBranches.length > 1" class="branch-badge" :title="branchNameOf(sl.branch_id)">
+                  {{ branchNameOf(sl.branch_id) }}
+                </span>
                 <strong class="tablet-title">{{ sl.label }}</strong>
                 <span class="tablet-time">
                   <Clock :size="11" :stroke-width="1.8" aria-hidden="true" />
@@ -368,7 +494,7 @@ async function onImportFile(ev: Event) {
                 class="arch-btn arch-btn-icon-danger"
                 title="删除此存档"
                 aria-label="删除槽位"
-                @click="removeSlot(sl.slot_id)"
+                @click="removeSlot(sl)"
               >
                 <Trash2 :size="14" :stroke-width="1.8" aria-hidden="true" />
               </button>
@@ -598,6 +724,82 @@ async function onImportFile(ev: Event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.worldline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+}
+
+.worldline-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.wl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ios-separator);
+  background: var(--ios-fill-secondary);
+  color: var(--ios-label-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.wl-chip:hover {
+  color: var(--ios-label-primary);
+  border-color: var(--ios-separator-strong);
+}
+
+.wl-chip.active {
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+  border-color: var(--ios-accent);
+}
+
+.wl-cur-tag {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--ios-accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.worldline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.branch-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ios-fill-secondary);
+  color: var(--ios-label-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Tablet Cards */

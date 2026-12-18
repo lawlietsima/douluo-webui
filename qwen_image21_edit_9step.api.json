@@ -1,0 +1,124 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "Qwen\\qwen_image_2.1_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "QwenImage21Cache",
+    "inputs": {
+      "model": ["1", 0],
+      "device": "auto",
+      "dtype": "default"
+    }
+  },
+  "3": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_w4a8.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    }
+  },
+  "4": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    }
+  },
+  "21": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "image1.png"
+    }
+  },
+  "31": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": ["21", 0],
+      "upscale_method": "lanczos",
+      "megapixels": 1.5,
+      "resolution_steps": 32
+    }
+  },
+  "22": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "image2.png"
+    }
+  },
+  "32": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": ["22", 0],
+      "upscale_method": "lanczos",
+      "megapixels": 1.5,
+      "resolution_steps": 32
+    }
+  },
+  "11": {
+    "class_type": "TextEncodeQwenImage21",
+    "inputs": {
+      "clip": ["3", 0],
+      "vae": ["4", 0],
+      "prompt": "Keep the face, hairstyle, makeup and adult facial proportions exactly as in <image1>. Match bust volume to <image2> while keeping the face from <image1>. The same clothes as in <image1>, worn naturally. Half-body portrait from the top of the head down to the waist. Standing in a quiet room, natural posture. Exactly two arms and two legs, natural five-fingered hands, natural skin texture, fine film grain.",
+      "negative_prompt": "",
+      "resolution": 0,
+      "images.image_1": ["31", 0],
+      "images.image_2": ["32", 0]
+    }
+  },
+  "90": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 0
+    }
+  },
+  "91": {
+    "class_type": "CFGGuider",
+    "inputs": {
+      "model": ["2", 0],
+      "positive": ["11", 0],
+      "negative": ["11", 1],
+      "cfg": 1.0
+    }
+  },
+  "92": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler"
+    }
+  },
+  "93": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+      "sigmas": "1.0, 0.978453, 0.954180, 0.926626, 0.895080, 0.845148, 0.704534, 0.414568, 0.150000, 0"
+    }
+  },
+  "94": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": ["90", 0],
+      "guider": ["91", 0],
+      "sampler": ["92", 0],
+      "sigmas": ["93", 0],
+      "latent_image": ["11", 2]
+    }
+  },
+  "95": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": ["94", 0],
+      "vae": ["4", 0]
+    }
+  },
+  "96": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": ["95", 0],
+      "filename_prefix": "qwen_edit/QW21T"
+    }
+  }
+}

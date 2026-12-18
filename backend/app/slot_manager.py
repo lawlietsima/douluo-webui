@@ -438,29 +438,32 @@ class SlotManager:
         *,
         mode: str = "fork",
         branch_name: str | None = None,
+        branch_id: str | None = None,
     ) -> dict[str, Any]:
         """
         Atomic load flow (Section 4.3):
         1. Mandatory backup of current live state to `auto_before_load`.
-        2. Fork into a new branch (`mode='fork'`) or overwrite current branch (`mode='overwrite'`).
+        2. Fork into a new branch (`mode='fork'`) or overwrite target branch (`mode='overwrite'`).
         3. Restore `跑团存档.md` and `支线台账.md` atomically.
         4. Restore `inventory.json`, `volumes.json`, `current_handoff.json`, and active session messages.
         5. Rebuild index via `跑团索引.py` and refresh `active.json`.
         """
         active = self.get_active()
-        source_branch = active.branch_id
+        source_branch = branch_id or active.branch_id
         slot_rel = self._branch_rel(source_branch, "slots", slot_id)
         if not (self.guard.root / slot_rel / "meta.json").exists():
             raise FileNotFoundError(f"存档槽位不存在: {slot_id}")
 
-        # 1. Mandatory safety backup before load
-        if slot_id != "auto_before_load":
+        # 1. Mandatory safety backup of active branch before load
+        if slot_id != "auto_before_load" or source_branch != active.branch_id:
             self.create_slot_snapshot(
                 slot_id="auto_before_load",
                 slot_type="auto_before_load",
                 label="读档前自动备份",
                 note=f"加载 {slot_id} 前自动保存",
             )
+        if source_branch != active.branch_id:
+            self.sync_branch_workspace(active.branch_id)
 
         meta = SlotMeta(**self._read_json(f"{slot_rel}/meta.json", {}))
         pointer = self._read_json(f"{slot_rel}/session_pointer.json", {})
@@ -611,11 +614,11 @@ class SlotManager:
             "active": active.model_dump(),
         }
 
-    def delete_slot(self, slot_id: str) -> None:
+    def delete_slot(self, slot_id: str, branch_id: str | None = None) -> None:
         if slot_id == "auto_before_load":
             raise ForbiddenPathError("禁止删除防误操作临时备份槽位 auto_before_load")
-        active = self.get_active()
-        slot_rel = self._branch_rel(active.branch_id, "slots", slot_id)
+        bid = branch_id or self.get_active().branch_id
+        slot_rel = self._branch_rel(bid, "slots", slot_id)
         if not (self.guard.root / slot_rel).exists():
             raise FileNotFoundError(f"槽位不存在: {slot_id}")
         self.guard.delete_safe(slot_rel)

@@ -38,6 +38,7 @@ import type { ChatMessage, MessageSegment, SceneHeaderData } from '../types'
 const emit = defineEmits<{
   (e: 'open-slots'): void
   (e: 'open-handoff-edit'): void
+  (e: 'start-opening'): void
 }>()
 
 const archiveStore = useArchiveStore()
@@ -743,6 +744,21 @@ async function copySelectedText() {
         <span class="div-label">第 {{ active?.episode }} 卷会话</span>
         <button class="div-link" @click="emit('open-handoff-edit')">查看/微调上卷纪要</button>
         <span class="div-line" />
+      </div>
+
+      <!-- Empty Fresh Save Guided Opening Button -->
+      <div
+        v-if="messages.length === 0 && archivedEpisodes.length === 0"
+        class="opening-card ios-card"
+      >
+        <div class="opening-title">当前为空白新档（第 1 卷 · T0）</div>
+        <button
+          class="ios-btn ios-btn-primary"
+          :disabled="streaming"
+          @click="emit('start-opening')"
+        >
+          开始游戏
+        </button>
       </div>
 
       <!-- Active Episode Messages -->
