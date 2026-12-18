@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import mimetypes
 import os
 import random
 import time
@@ -40,7 +41,7 @@ class ComfyUIMediaProvider(MediaProvider):
     async def health_check(self) -> ServiceStatus:
         start = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=1.5) as client:
                 resp = await client.get(f"{self.endpoint}/system_stats")
                 resp.raise_for_status()
                 data = resp.json()
@@ -78,6 +79,155 @@ class ComfyUIMediaProvider(MediaProvider):
                 "请在 ComfyUI 设置中开启 Dev Mode，点击「Save (API Format)」导出 API 格式 JSON 后再填入路径。"
             )
         return data
+
+    def _is_qwen21_workflow(self, wf: dict[str, Any]) -> bool:
+        if str(self.extra.get("workflow_mode", "")).lower() == "qwen21_edit":
+            return True
+        return any(
+            isinstance(node, dict) and node.get("class_type") == "TextEncodeQwenImage21"
+            for node in wf.values()
+        )
+
+    @staticmethod
+    def _find_node_id(wf: dict[str, Any], class_type: str) -> str | None:
+        for nid, node in wf.items():
+            if isinstance(node, dict) and node.get("class_type") == class_type:
+                return str(nid)
+        return None
+
+    def _candidate_media_roots(self) -> list[Path]:
+        roots: list[Path] = []
+        if self.archive_root:
+            for cand in (self.archive_root / "影像", self.archive_root.parent / "影像"):
+                resolved = cand.resolve()
+                if resolved.is_dir() and resolved not in roots:
+                    roots.append(resolved)
+        return roots
+
+    @staticmethod
+    def _find_image_by_stem(directory: Path, stem: str) -> Path | None:
+        if not directory.is_dir():
+            return None
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            cand = directory / f"{stem}{ext}"
+            if cand.is_file():
+                return cand
+        return None
+
+    def _resolve_reference_images(self, req: MediaRequest) -> tuple[Path | None, Path | None]:
+        """Resolve <image1> (face) and optional <image2> (bust/body) reference images."""
+        explicit_1 = req.extra.get("ref_image1")
+        explicit_2 = req.extra.get("ref_image2")
+        if explicit_1:
+            p1 = Path(str(explicit_1))
+            p2 = Path(str(explicit_2)) if explicit_2 else None
+            return (p1 if p1.is_file() else None), (p2 if p2 and p2.is_file() else None)
+
+        media_roots = self._candidate_media_roots()
+        if not media_roots:
+            return None, None
+
+        seen_chars: list[str] = []
+        for c in req.characters:
+            name = str(c).strip()
+            if name and name not in seen_chars:
+                seen_chars.append(name)
+
+        for char_name in seen_chars:
+            for media_root in media_roots:
+                face_dir = media_root / "_脸模"
+                face_path = self._find_image_by_stem(face_dir, char_name)
+                if face_path is None:
+                    char_dir = media_root / "角色图" / char_name
+                    if char_dir.is_dir():
+                        imgs = sorted(
+                            p
+                            for p in char_dir.iterdir()
+                            if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                        )
+                        first_frames = [p for p in imgs if p.name.startswith("01_")]
+                        face_path = first_frames[0] if first_frames else (imgs[0] if imgs else None)
+                if face_path is not None:
+                    bust_path = self._find_image_by_stem(face_dir, f"_ref_{char_name}_胸量")
+                    return face_path, bust_path
+        return None, None
+
+    def _build_qwen21_prompt(self, req: MediaRequest, has_ref1: bool, has_ref2: bool) -> str:
+        scene_parts: list[str] = []
+        if req.prompt_hint:
+            scene_parts.append(req.prompt_hint.strip())
+        if req.scene_summary:
+            scene_parts.append(req.scene_summary.strip())
+        if not has_ref1 and req.characters:
+            chars = ", ".join(c for c in req.characters if c)
+            if chars:
+                scene_parts.append(f"Characters: {chars}")
+        scene_text = ". ".join(p.rstrip(".。 ") for p in scene_parts if p)
+
+        if has_ref1 and has_ref2:
+            prefix = (
+                "Keep the face, hairstyle, makeup and adult facial proportions exactly as in <image1>. "
+                "Match bust volume to <image2> while keeping the face from <image1>. "
+            )
+            body = scene_text or "Half-body portrait in a natural setting, wearing appropriate attire."
+            return f"{prefix}{body}. Exactly two arms and two legs, natural five-fingered hands, natural skin texture, fine film grain."
+        if has_ref1:
+            prefix = "Keep the face, hairstyle, makeup and adult facial proportions exactly as in <image1>. "
+            body = scene_text or "Half-body portrait in a natural setting, wearing appropriate attire."
+            return f"{prefix}{body}. Exactly two arms and two legs, natural five-fingered hands, natural skin texture, fine film grain."
+        return scene_text or "Anime fantasy scene illustration, natural lighting, fine film grain."
+
+    def _prepare_qwen21_workflow(
+        self,
+        wf: dict[str, Any],
+        req: MediaRequest,
+        ref1_name: str | None = None,
+        ref2_name: str | None = None,
+    ) -> dict[str, Any]:
+        wf = copy.deepcopy(wf)
+        encode_nid = self._find_node_id(wf, "TextEncodeQwenImage21") or "11"
+        noise_nid = self._find_node_id(wf, "RandomNoise") or "90"
+
+        if encode_nid in wf and "inputs" in wf[encode_nid]:
+            enc_in = wf[encode_nid]["inputs"]
+            if ref1_name and "21" in wf and "inputs" in wf["21"]:
+                wf["21"]["inputs"]["image"] = ref1_name
+            else:
+                wf.pop("21", None)
+                wf.pop("31", None)
+                enc_in.pop("images.image_1", None)
+
+            if ref2_name and "22" in wf and "inputs" in wf["22"]:
+                wf["22"]["inputs"]["image"] = ref2_name
+            else:
+                wf.pop("22", None)
+                wf.pop("32", None)
+                enc_in.pop("images.image_2", None)
+
+            enc_in["prompt"] = self._build_qwen21_prompt(
+                req,
+                has_ref1=bool(ref1_name),
+                has_ref2=bool(ref2_name),
+            )
+
+        if noise_nid in wf and "inputs" in wf[noise_nid]:
+            wf[noise_nid]["inputs"]["noise_seed"] = random.randint(1, 2**50)
+
+        return wf
+
+    async def _upload_image(self, client: httpx.AsyncClient, path: Path) -> str:
+        mime_type = mimetypes.guess_type(path.name)[0] or "image/png"
+        resp = await client.post(
+            f"{self.endpoint}/upload/image",
+            files={"image": (path.name, path.read_bytes(), mime_type)},
+            data={"overwrite": "true"},
+            timeout=30.0,
+        )
+        resp.raise_for_status()
+        info = resp.json()
+        name = str(info["name"])
+        subfolder = str(info.get("subfolder") or "").strip("/")
+        return f"{subfolder}/{name}" if subfolder else name
 
     def _build_prompt(self, req: MediaRequest) -> str:
         parts: list[str] = []
@@ -164,7 +314,9 @@ class ComfyUIMediaProvider(MediaProvider):
 
     async def generate_image(self, req: MediaRequest) -> MediaResult:
         try:
-            wf = self._prepare_workflow(req)
+            raw_wf = self._load_workflow()
+            is_qwen21 = self._is_qwen21_workflow(raw_wf)
+            wf = None if is_qwen21 else self._prepare_workflow(req)
         except Exception as exc:
             return MediaResult(status="error", message=f"加载工作流失败: {exc}")
 
@@ -185,6 +337,12 @@ class ComfyUIMediaProvider(MediaProvider):
                 strata_url=strata_url,
                 strata_api_key=strata_api_key,
             ) as client:
+                if is_qwen21:
+                    ref1_path, ref2_path = self._resolve_reference_images(req)
+                    ref1_name = await self._upload_image(client, ref1_path) if ref1_path else None
+                    ref2_name = await self._upload_image(client, ref2_path) if ref2_path else None
+                    wf = self._prepare_qwen21_workflow(raw_wf, req, ref1_name, ref2_name)
+
                 client_id = str(uuid.uuid4())
                 resp = await client.post(
                     f"{self.endpoint}/prompt",

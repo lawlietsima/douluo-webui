@@ -53,6 +53,7 @@ const showNewGameConfirm = ref(Boolean(props.initialNewGame))
 const newBranchName = ref('')
 const autoStartOpening = ref(true)
 const fileInput = ref<HTMLInputElement | null>(null)
+const busyAction = ref<'' | 'fork' | 'overwrite' | 'new_branch' | 'reset_current' | 'switch'>('')
 
 const displayBranches = computed(() => {
   if (branches.value.length > 0) return branches.value
@@ -128,7 +129,8 @@ function openLoadConfirm(slot: SlotMeta) {
 }
 
 async function executeLoad(mode: 'fork' | 'overwrite') {
-  if (!confirmLoadSlot.value) return
+  if (!confirmLoadSlot.value || busyAction.value) return
+  busyAction.value = mode
   try {
     await slotStore.loadSlot(
       confirmLoadSlot.value.slot_id,
@@ -143,10 +145,14 @@ async function executeLoad(mode: 'fork' | 'overwrite') {
     emit('close')
   } catch (err: any) {
     taskStore.notify(err.message || '读档失败', 'error')
+  } finally {
+    busyAction.value = ''
   }
 }
 
 async function executeNewGame(mode: 'new_branch' | 'reset_current') {
+  if (busyAction.value) return
+  busyAction.value = mode
   try {
     await slotStore.startNewGame(
       mode,
@@ -162,15 +168,18 @@ async function executeNewGame(mode: 'new_branch' | 'reset_current') {
     taskStore.notify(mode === 'new_branch' ? '已开启新周目' : '已清空当前周目重开', 'info')
   } catch (err: any) {
     taskStore.notify(err.message || '开新档失败', 'error')
+  } finally {
+    busyAction.value = ''
   }
 }
 
 async function switchToWorldline(branchId: string) {
-  if (!branchId || branchId === active.value?.branch_id) return
+  if (!branchId || branchId === active.value?.branch_id || busyAction.value) return
   if (streaming.value) {
     taskStore.notify('当前正在推演中，请先停止生成后再切换周目', 'warning')
     return
   }
+  busyAction.value = 'switch'
   try {
     await slotStore.switchBranch(branchId)
     await sessionStore.refreshAllState()
@@ -179,6 +188,8 @@ async function switchToWorldline(branchId: string) {
     emit('close')
   } catch (err: any) {
     taskStore.notify(err.message || '切换周目失败', 'error')
+  } finally {
+    busyAction.value = ''
   }
 }
 
@@ -214,8 +225,19 @@ async function removeWorldline(branch: { branch_id: string; name: string }) {
 }
 
 async function removeSlot(slot: SlotMeta) {
+  const isProtected = slot.slot_type === 'auto_before_load'
+  if (isProtected) {
+    const ok = await taskStore.confirm({
+      title: '删除自动备份存档',
+      message: `确认删除「${branchNameOf(slot.branch_id)}」下的「${slot.label}」吗？删除后该保护备份将无法恢复。`,
+      confirmText: '确认删除',
+      cancelText: '取消',
+      danger: true,
+    })
+    if (!ok) return
+  }
   try {
-    await slotStore.deleteSlot(slot.slot_id, slot.branch_id)
+    await slotStore.deleteSlot(slot.slot_id, slot.branch_id, isProtected)
     if (confirmLoadSlot.value?.slot_id === slot.slot_id && confirmLoadSlot.value?.branch_id === slot.branch_id) {
       confirmLoadSlot.value = null
     }
@@ -335,15 +357,15 @@ async function onImportFile(ev: Event) {
             <span>开新档后立即进入武魂觉醒开篇生成</span>
           </label>
           <div class="panel-actions">
-            <button type="button" class="arch-btn arch-btn-gold" @click="executeNewGame('new_branch')">
+            <button type="button" class="arch-btn arch-btn-gold" :disabled="Boolean(busyAction)" @click="executeNewGame('new_branch')">
               <GitFork :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>新建空白周目（推荐）</span>
+              <span>{{ busyAction === 'new_branch' ? '正在开启新周目…' : '新建空白周目（推荐）' }}</span>
             </button>
-            <button type="button" class="arch-btn arch-btn-danger" @click="executeNewGame('reset_current')">
+            <button type="button" class="arch-btn arch-btn-danger" :disabled="Boolean(busyAction)" @click="executeNewGame('reset_current')">
               <RotateCcw :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>清空当前周目重开</span>
+              <span>{{ busyAction === 'reset_current' ? '正在重置周目…' : '清空当前周目重开' }}</span>
             </button>
-            <button type="button" class="arch-btn" @click="showNewGameConfirm = false">取消</button>
+            <button type="button" class="arch-btn" :disabled="Boolean(busyAction)" @click="showNewGameConfirm = false">取消</button>
           </div>
         </div>
 
@@ -353,17 +375,17 @@ async function onImportFile(ev: Event) {
             读取存档：{{ confirmLoadSlot.label }}（{{ branchNameOf(confirmLoadSlot.branch_id) }} · 第 {{ confirmLoadSlot.episode }} 卷 · {{ confirmLoadSlot.turn_range }}）
           </div>
           <div class="panel-desc">读档前将自动备份当前状态，可选择基于此档开启新周目，或直接恢复该周目进度。</div>
-          <input v-model="forkBranchName" class="ios-input" placeholder="新周目名称" />
+          <input v-model="forkBranchName" class="ios-input" :disabled="Boolean(busyAction)" placeholder="新周目名称" />
           <div class="panel-actions">
-            <button type="button" class="arch-btn arch-btn-gold" @click="executeLoad('fork')">
+            <button type="button" class="arch-btn arch-btn-gold" :disabled="Boolean(busyAction)" @click="executeLoad('fork')">
               <GitFork :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>开启新周目继续（推荐）</span>
+              <span>{{ busyAction === 'fork' ? '正在开启新周目…' : '开启新周目继续（推荐）' }}</span>
             </button>
-            <button type="button" class="arch-btn arch-btn-danger" @click="executeLoad('overwrite')">
+            <button type="button" class="arch-btn arch-btn-danger" :disabled="Boolean(busyAction)" @click="executeLoad('overwrite')">
               <RotateCcw :size="14" :stroke-width="1.9" aria-hidden="true" />
-              <span>恢复并覆盖该周目</span>
+              <span>{{ busyAction === 'overwrite' ? '正在读取存档…' : '恢复并覆盖该周目' }}</span>
             </button>
-            <button type="button" class="arch-btn" @click="confirmLoadSlot = null">取消</button>
+            <button type="button" class="arch-btn" :disabled="Boolean(busyAction)" @click="confirmLoadSlot = null">取消</button>
           </div>
         </div>
 
@@ -398,10 +420,11 @@ async function onImportFile(ev: Event) {
               v-if="selectedBranchObj.branch_id !== (active?.branch_id || 'main')"
               type="button"
               class="arch-btn arch-btn-gold"
+              :disabled="Boolean(busyAction)"
               @click="switchToWorldline(selectedBranchObj.branch_id)"
             >
               <Play :size="12" :stroke-width="2" fill="currentColor" aria-hidden="true" />
-              <span>继续此周目</span>
+              <span>{{ busyAction === 'switch' ? '切换中…' : '继续此周目' }}</span>
             </button>
             <button
               v-if="selectedBranchObj.branch_id !== 'main'"
@@ -489,7 +512,6 @@ async function onImportFile(ev: Event) {
                 <span>读取此档</span>
               </button>
               <button
-                v-if="sl.slot_type !== 'auto_before_load'"
                 type="button"
                 class="arch-btn arch-btn-icon-danger"
                 title="删除此存档"
@@ -519,8 +541,7 @@ async function onImportFile(ev: Event) {
   position: fixed;
   inset: 0;
   z-index: 120;
-  background: rgba(12, 10, 8, 0.56);
-  backdrop-filter: blur(8px);
+  background: rgba(12, 10, 8, 0.62);
   display: flex;
   align-items: center;
   justify-content: center;

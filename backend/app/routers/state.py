@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
@@ -31,8 +33,10 @@ async def get_state():
         status="online" if llm_ready else "offline",
         message=s.llm.model if llm_ready else "未配置服务地址或 API Key",
     )
-    media_status = await runtime.get_media_provider().health_check()
-    tts_status = await runtime.get_tts_provider().health_check()
+    media_status, tts_status = await asyncio.gather(
+        runtime.get_media_provider().health_check(),
+        runtime.get_tts_provider().health_check(),
+    )
 
     if not exists:
         return {

@@ -614,8 +614,14 @@ class SlotManager:
             "active": active.model_dump(),
         }
 
-    def delete_slot(self, slot_id: str, branch_id: str | None = None) -> None:
-        if slot_id == "auto_before_load":
+    def delete_slot(
+        self,
+        slot_id: str,
+        branch_id: str | None = None,
+        *,
+        force: bool = False,
+    ) -> None:
+        if slot_id == "auto_before_load" and not force:
             raise ForbiddenPathError("禁止删除防误操作临时备份槽位 auto_before_load")
         bid = branch_id or self.get_active().branch_id
         slot_rel = self._branch_rel(bid, "slots", slot_id)

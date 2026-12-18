@@ -58,8 +58,12 @@ export const useSlotStore = defineStore('slot', () => {
     })
   }
 
-  async function deleteSlot(slotId: string, branchId?: string) {
-    const q = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : ''
+  async function deleteSlot(slotId: string, branchId?: string, force = false) {
+    const params = new URLSearchParams()
+    if (branchId) params.set('branch_id', branchId)
+    if (force) params.set('force', 'true')
+    const qs = params.toString()
+    const q = qs ? `?${qs}` : ''
     await apiRequest(`/api/slots/${slotId}${q}`, { method: 'DELETE' })
     if (!branchId) {
       slots.value = slots.value.filter((s) => s.slot_id !== slotId)
