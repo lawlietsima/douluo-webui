@@ -32,6 +32,7 @@ import { useSlotStore } from '../stores/useSlotStore'
 import { useTaskStore } from '../stores/useTaskStore'
 import { renderSafeMarkdown } from '../utils/markdown'
 import InteractiveUIBlock from './InteractiveUIBlock.vue'
+import SvgGameOrnament from './SvgGameOrnament.vue'
 import type { ChatMessage, MessageSegment, SceneHeaderData } from '../types'
 
 const emit = defineEmits<{
@@ -599,6 +600,14 @@ async function copySelectedText() {
 <template>
   <main class="chat-pane">
     <div class="chat-stream-wrap">
+      <!-- Subtle rotating soul-astrolabe SVG backdrop -->
+      <svg class="stage-astrolabe" viewBox="0 0 400 400" fill="none" aria-hidden="true">
+        <circle cx="200" cy="200" r="188" stroke="currentColor" stroke-width="0.8" stroke-dasharray="4 6" />
+        <circle cx="200" cy="200" r="146" stroke="currentColor" stroke-width="0.7" />
+        <circle cx="200" cy="200" r="102" stroke="currentColor" stroke-width="0.7" stroke-dasharray="10 6" />
+        <polygon points="200,12 222,178 388,200 222,222 200,388 178,222 12,200 178,178" stroke="currentColor" stroke-width="0.7" />
+        <polygon points="67,67 190,174 333,67 226,190 333,333 210,226 67,333 174,210" stroke="currentColor" stroke-width="0.5" opacity="0.6" />
+      </svg>
     <div
       ref="scrollEl"
       class="chat-stream"
@@ -812,7 +821,13 @@ async function copySelectedText() {
             <span class="typing-label">推演中</span>
           </div>
 
-          <div v-else class="asst-card" :class="{ streaming: isActiveStreamMsg(msg, msgIdx) }">
+          <div v-else class="asst-card" :class="{ streaming: isActiveStreamMsg(msg, msgIdx), 'is-latest': msgIdx === messages.length - 1 }">
+            <SvgGameOrnament variant="corners" :active="isActiveStreamMsg(msg, msgIdx) || msgIdx === messages.length - 1" />
+            <SvgGameOrnament
+              v-if="isActiveStreamMsg(msg, msgIdx) || msgIdx === messages.length - 1"
+              variant="flame-border"
+              :active="isActiveStreamMsg(msg, msgIdx)"
+            />
             <div v-if="editingMsgId === msg.msg_id" class="inline-edit-card asst-edit">
               <textarea
                 v-model="editingText"
@@ -898,6 +913,8 @@ async function copySelectedText() {
                 class="md-body"
                 v-html="renderSafeMarkdown(resolveSceneView(msg).content)"
               />
+
+              <SvgGameOrnament v-if="msg.ui_block" variant="divider" />
             </template>
 
             <!-- Structured Interactive UI Card (choices, character creation, actions) -->
@@ -1075,6 +1092,8 @@ async function copySelectedText() {
 
       <!-- Input Box -->
       <div class="composer-card ios-card">
+        <SvgGameOrnament variant="corners" :active="!!draftInput.trim()" />
+        <SvgGameOrnament variant="flame-border" :active="!!draftInput.trim()" />
         <textarea
           v-model="draftInput"
           class="composer-input"
@@ -1176,7 +1195,7 @@ async function copySelectedText() {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--ios-bg-grouped);
+  background: var(--stage-bg);
   min-width: 0;
 }
 .chat-stream-wrap {
@@ -1185,29 +1204,65 @@ async function copySelectedText() {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+.stage-astrolabe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(620px, 76%);
+  height: min(620px, 76%);
+  transform: translate(-50%, -50%);
+  color: var(--ios-accent);
+  opacity: 0.045;
+  pointer-events: none;
+  z-index: 0;
+  animation: astrolabeSpin 110s linear infinite;
+}
+@keyframes astrolabeSpin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
 }
 .chat-stream {
+  position: relative;
+  z-index: 1;
   flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px 32px 24px 40px;
+  padding: 22px 42px 24px 28px;
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
+.chat-stream > .msg-block,
+.chat-stream > .episode-divider,
+.chat-stream > .load-older-bar,
+.chat-stream > .opening-card {
+  width: 100%;
+  max-width: 820px;
+  margin-left: auto;
+  margin-right: auto;
+}
 .turn-nav-rail {
   position: absolute;
-  left: 12px;
+  right: 10px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   max-height: 72%;
-  padding: 6px 2px;
+  padding: 8px 3px;
+  border-radius: var(--radius-pill);
+  background: var(--ios-surface-elevated);
+  border: 1px solid var(--ios-separator);
 }
 .turn-nav-item {
   position: relative;
@@ -1248,7 +1303,8 @@ async function copySelectedText() {
 }
 .turn-hover-card {
   position: absolute;
-  left: calc(100% + 10px);
+  right: calc(100% + 12px);
+  left: auto;
   top: 50%;
   transform: translateY(-50%);
   width: 300px;
@@ -1446,6 +1502,7 @@ async function copySelectedText() {
   margin-right: 6px;
 }
 .asst-card {
+  position: relative;
   background: var(--ios-surface);
   border: 1px solid var(--ios-separator);
   border-radius: 16px;
@@ -1453,9 +1510,29 @@ async function copySelectedText() {
   max-width: 100%;
   box-shadow: var(--shadow-card);
 }
+.asst-card.is-latest {
+  border-color: var(--ios-separator-strong);
+}
+.asst-trace-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+.asst-trace-rect {
+  fill: none;
+  stroke: var(--ios-accent);
+  stroke-width: 1.75;
+  stroke-dasharray: 72 168;
+  stroke-linecap: round;
+  animation: borderTrace 2.4s linear infinite;
+}
 .asst-card :deep(.md-body) {
+  font-family: var(--font-serif);
   font-size: 15.5px;
-  line-height: 1.85;
+  line-height: 1.88;
   letter-spacing: 0.015em;
   color: var(--ios-label-primary);
 }
@@ -1734,8 +1811,8 @@ async function copySelectedText() {
 }
 .media-img {
   display: block;
-  max-width: 240px;
-  max-height: 200px;
+  max-width: min(440px, 100%);
+  max-height: 320px;
   width: auto;
   height: auto;
   object-fit: cover;
@@ -1933,13 +2010,14 @@ async function copySelectedText() {
 }
 .composer-area {
   flex-shrink: 0;
-  padding: 8px 32px 18px;
-  background: transparent;
+  padding: 10px 28px 16px;
+  background: linear-gradient(180deg, transparent 0%, var(--ios-bg-grouped) 28%);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .composer-card {
+  position: relative;
   border-radius: 16px !important;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.06) !important;
   border: 1px solid var(--ios-separator-strong) !important;
@@ -2031,8 +2109,8 @@ async function copySelectedText() {
   padding: 4px 8px;
 }
 .composer-card {
-  padding: 8px 10px;
-  border-radius: 14px;
+  padding: 14px 20px;
+  border-radius: 16px;
 }
 .composer-input {
   width: 100%;
@@ -2041,11 +2119,12 @@ async function copySelectedText() {
   outline: none;
   background: transparent;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
+  padding: 2px 4px;
   max-height: 140px;
 }
 .composer-toolbar {
-  margin-top: 6px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -695,6 +695,51 @@ def test_delete_branch_api_and_protection(tmp_path: Path, monkeypatch):
     assert parser.parse_save_file()["pc"]["name"] == "唐三"
 
 
+def test_parse_ui_block_normalizes_missing_choice_group_keys_and_redundant_actions(tmp_path: Path):
+    from app.context_builder import ContextBuilder
+    from app.patch_processor import parse_ui_block
+
+    raw = """
+    {
+      "title": "创角 · 斗罗大陆",
+      "inputs": [{"label": "主角姓名", "placeholder": "青木"}],
+      "choice_groups": [
+        {"title": "一、出身", "options": [{"label": "甲、火头山下小村", "detail": "穷"}]},
+        {"title": "二、属性偏向", "options": [{"label": "甲、强攻", "detail": "爆发"}]},
+        {"title": "三、落点", "options": [{"label": "甲、诺丁城", "detail": "主线"}]}
+      ],
+      "actions": [
+        {"label": "确认设定，开始第一幕", "detail": "三项选定后点此"}
+      ]
+    }
+    """
+    ui = parse_ui_block(raw)
+    assert ui is not None
+    keys = [g["key"] for g in ui["choice_groups"]]
+    assert keys == ["出身", "属性偏向", "落点"]
+    assert all(g["options"][0]["id"] for g in ui["choice_groups"])
+    assert ui["inputs"][0]["key"] == "主角姓名"
+    assert ui["actions"] == []
+
+    # Opening prompt explicitly requires unique `key` per choice_group and empty `actions`
+    _seed_archive(tmp_path)
+    builder = ContextBuilder(FileGuard(tmp_path))
+    msgs, _ = builder.build_messages(
+        slice_blocks=[],
+        volumes=[],
+        handoff_summary=None,
+        tail_messages=[],
+        episode_messages=[],
+        inventory=[],
+        user_content="开始游戏",
+        is_opening=True,
+    )
+    joined = "\n".join(m["content"] for m in msgs)
+    assert "唯一非空 `key`" in joined
+    assert "`actions` 必须留空 `[]`" in joined
+
+
+
 
 
 

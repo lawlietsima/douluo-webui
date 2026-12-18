@@ -3,7 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
     <title>斗罗世界 · 跑团工作台</title>
+    <script>
+      try {
+        var t = localStorage.getItem('douluo_theme') || 'dark';
+        document.documentElement.dataset.theme = t;
+        var m = document.querySelector('meta[name="color-scheme"]');
+        if (m) m.content = t === 'light' ? 'light' : 'dark';
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

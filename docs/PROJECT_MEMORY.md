@@ -67,6 +67,7 @@
 ## 5. 关键变更与避坑备忘（最新在前）
 
 - **2026-12-17（最新）**：
+  - 修复首轮创角 `<<<UI_BLOCK>>>` 中 `choice_groups` 缺少 `key` 导致多个问题合并成同一组单选的 Bug，并同步优化提示词与前后端容错：`context_builder.py` 在 Layer 0 与 Layer 3 开局规则中明确给出创角 JSON 结构示例，强制每个 `choice_groups` 带唯一非空 `key`、选项带 `id` 且创角表单 `actions` 留空 `[]`；`patch_processor.py` 的 `parse_ui_block()` 新增 `_coerce_ui_inputs()` / `_coerce_ui_choice_groups()` 自动补全唯一 `key`/`id` 并过滤创角表单误出的空壳「确认设定/开始第一幕」`actions`；`InteractiveUIBlock.vue` 增加前端 `normalizedGroups` / `normalizedInputs` 兜底兼容历史消息，并扩展自定义选项触发词支持「别处」「自定」。
   - 全面移除浏览器原生 `window.confirm` / `alert` 弹窗：新增全局 iOS 风格确认弹窗 `ConfirmDialog.vue`（挂载于 `App.vue`，由 `useTaskStore.confirm()` Promise API 驱动，支持 `Esc` 取消与危险红底主按钮），替换 `TopBar.vue` 中删除分支与清空历史两处 `window.confirm`，并将「严禁浏览器原生弹窗」写入视觉与交互红线。
   - 新增左上角分支/存档选择器的**删除入口**：后端新增 `SlotManager.delete_branch()` 与 `DELETE /api/branches/{branch_id}`（禁止删除默认主线 `main`；若删除当前激活分支则自动切回 `main` 并恢复其工作区存档与索引）；前端 `TopBar.vue` 将原生 `<select>` 升级为自定义 iOS 风格下拉菜单，非主线分支右侧提供 `Trash2` 删除按钮与二次确认弹窗，支持点击外部/`Esc` 收起。
   - 修复左上角切换分支后左侧角色面板与状态未随分支切换的问题：`SlotManager` 为每个分支新增独立工作区快照 `_webui_data/branches/{branch_id}/workspace/`（`跑团存档.md`、`支线台账.md`），在 `switch_branch`、`start_new_game(new_branch)`、`load_slot(fork)`、`restore_undo_snapshot` 与每轮 `chat` 补丁结算后自动同步与恢复，并重建索引；同时兼容历史遗留无 `workspace/` 的分支（按 `slots/auto_before_load` → 最新槽位 → 最新撤销快照 → 干净 T0 模板回退），以及完善分支 zip 导出/导入；前端 `TopBar.vue` 增加流式推演期间防误切分支保护，`LeftPanel.vue` 切换分支时自动重置展开状态。

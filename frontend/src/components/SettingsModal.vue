@@ -72,11 +72,58 @@ const mediaOpts = reactive({
   min_required_mib: 6500,
 })
 
-const uiTheme = ref(localStorage.getItem('douluo_theme') || 'light')
+const uiTheme = ref<'dark' | 'light' | 'jade'>(
+  (localStorage.getItem('douluo_theme') as 'dark' | 'light' | 'jade') || 'dark',
+)
 
-function onThemeChange() {
-  localStorage.setItem('douluo_theme', uiTheme.value)
-  document.documentElement.dataset.theme = uiTheme.value
+const themeSkins: Array<{
+  id: 'dark' | 'light' | 'jade'
+  name: string
+  badge: string
+  desc: string
+  bg: string
+  card: string
+  accent: string
+  text: string
+}> = [
+  {
+    id: 'dark',
+    name: '玄墨魂金',
+    badge: '默认',
+    desc: '深邃墨蓝夜桌搭配魂导鎏金，沉浸感强，适合夜间长篇跑团。',
+    bg: '#090c12',
+    card: '#111622',
+    accent: '#d4a84f',
+    text: '#ece7dc',
+  },
+  {
+    id: 'light',
+    name: '羊皮纸卷',
+    badge: '日间',
+    desc: '温润象牙羊皮纸与赤铜琥珀色调，如翻阅实体冒险手账。',
+    bg: '#ede6d8',
+    card: '#faf6ee',
+    accent: '#a65e14',
+    text: '#241e18',
+  },
+  {
+    id: 'jade',
+    name: '星斗青冥',
+    badge: '新皮肤',
+    desc: '松烟墨绿秘境底色搭配翡翠灵玉流光，清幽护眼、灵气盎然。',
+    bg: '#071210',
+    card: '#0d1d1a',
+    accent: '#2dd4bf',
+    text: '#e4f2ee',
+  },
+]
+
+function selectTheme(id: 'dark' | 'light' | 'jade') {
+  uiTheme.value = id
+  localStorage.setItem('douluo_theme', id)
+  document.documentElement.dataset.theme = id
+  const meta = document.querySelector('meta[name="color-scheme"]')
+  if (meta) meta.setAttribute('content', id === 'light' ? 'light' : 'dark')
 }
 
 function handleKeydown(ev: KeyboardEvent) {
@@ -283,13 +330,59 @@ async function saveAll() {
 
       <div class="ios-modal-body form-body">
         <template v-if="activeTab === 'archive'">
-          <label class="field">
-            <span>界面主题</span>
-            <select v-model="uiTheme" class="ios-select" @change="onThemeChange">
-              <option value="light">浅色经典（默认）</option>
-              <option value="dark">暗黑玄幻</option>
-            </select>
-          </label>
+          <div class="theme-picker-section">
+            <div class="theme-picker-head">
+              <span class="theme-picker-title">界面皮肤风格</span>
+              <span class="theme-picker-sub">选择后立即生效并保存在当前浏览器</span>
+            </div>
+            <div class="theme-cards-grid" role="radiogroup" aria-label="界面皮肤风格">
+              <button
+                v-for="skin in themeSkins"
+                :key="skin.id"
+                type="button"
+                role="radio"
+                :aria-checked="uiTheme === skin.id"
+                class="theme-card"
+                :class="{ selected: uiTheme === skin.id }"
+                @click="selectTheme(skin.id)"
+              >
+                <span class="theme-radio-dot" aria-hidden="true">
+                  <span v-if="uiTheme === skin.id" class="theme-radio-inner" />
+                </span>
+                <!-- Mini Tabletop Layout Preview -->
+                <div class="theme-preview-box" :style="{ background: skin.bg, borderColor: `${skin.accent}44` }">
+                  <div class="tp-topbar" :style="{ background: skin.card, borderBottomColor: `${skin.accent}33` }">
+                    <span class="tp-dot" :style="{ background: skin.accent }" />
+                    <span class="tp-pill" :style="{ background: `${skin.accent}33`, borderColor: `${skin.accent}66` }" />
+                    <span class="tp-dot muted" :style="{ background: skin.text }" />
+                  </div>
+                  <div class="tp-cols">
+                    <div class="tp-side" :style="{ background: skin.card, borderColor: `${skin.accent}40` }">
+                      <span class="tp-avatar" :style="{ borderColor: skin.accent, background: `${skin.accent}30` }" />
+                      <span class="tp-line" :style="{ background: skin.text }" />
+                      <span class="tp-line short" :style="{ background: skin.accent }" />
+                    </div>
+                    <div class="tp-main" :style="{ background: skin.card, borderColor: `${skin.accent}55` }">
+                      <span class="tp-line" :style="{ background: skin.text }" />
+                      <span class="tp-line mid" :style="{ background: skin.text }" />
+                      <span class="tp-btn" :style="{ background: `${skin.accent}28`, borderColor: skin.accent }" />
+                    </div>
+                    <div class="tp-side right" :style="{ background: skin.card, borderColor: `${skin.accent}33` }">
+                      <span class="tp-chip" :style="{ background: `${skin.accent}35` }" />
+                      <span class="tp-chip" :style="{ background: `${skin.accent}22` }" />
+                    </div>
+                  </div>
+                </div>
+                <div class="theme-card-meta">
+                  <div class="theme-card-title-row">
+                    <span class="theme-card-name">{{ skin.name }}</span>
+                    <span class="theme-card-badge" :class="{ accent: skin.id === 'jade' }">{{ skin.badge }}</span>
+                  </div>
+                  <p class="theme-card-desc">{{ skin.desc }}</p>
+                </div>
+              </button>
+            </div>
+          </div>
           <label class="field">
             <span>档案根目录 (archive_root)</span>
             <input v-model="form.archive_root" class="ios-input" placeholder="G:\jiuguan\斗罗世界" />
@@ -595,5 +688,190 @@ async function saveAll() {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.theme-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.theme-picker-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.theme-picker-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ios-label-primary);
+}
+.theme-picker-sub {
+  font-size: 11.5px;
+  color: var(--ios-label-secondary);
+}
+.theme-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 540px) {
+  .theme-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.theme-card {
+  position: relative;
+  text-align: left;
+  padding: 9px;
+  border-radius: 12px;
+  border: 1.5px solid var(--ios-separator);
+  background: var(--ios-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+}
+.theme-card:hover {
+  border-color: var(--ios-separator-strong);
+  transform: translateY(-1px);
+}
+.theme-card.selected {
+  border-color: var(--ios-accent);
+  box-shadow: 0 0 0 1px var(--ios-accent), 0 6px 16px rgba(0, 0, 0, 0.14);
+}
+.theme-radio-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ios-separator-strong);
+  background: var(--ios-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+.theme-card.selected .theme-radio-dot {
+  border-color: var(--ios-accent);
+}
+.theme-radio-inner {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ios-accent);
+}
+.theme-preview-box {
+  height: 68px;
+  border-radius: 8px;
+  border: 1px solid;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  gap: 4px;
+}
+.tp-topbar {
+  height: 10px;
+  border-radius: 4px;
+  border-bottom: 1px solid;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+.tp-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+.tp-dot.muted {
+  opacity: 0.45;
+}
+.tp-pill {
+  width: 28px;
+  height: 4px;
+  border-radius: 99px;
+  border: 1px solid;
+}
+.tp-cols {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 0.9fr;
+  gap: 4px;
+}
+.tp-side,
+.tp-main {
+  border-radius: 4px;
+  border: 1px solid;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tp-avatar {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid;
+}
+.tp-line {
+  height: 3px;
+  width: 80%;
+  border-radius: 2px;
+  opacity: 0.55;
+}
+.tp-line.mid {
+  width: 65%;
+  opacity: 0.38;
+}
+.tp-line.short {
+  width: 55%;
+  opacity: 0.85;
+}
+.tp-btn {
+  margin-top: auto;
+  height: 8px;
+  border-radius: 3px;
+  border: 1px solid;
+}
+.tp-chip {
+  height: 6px;
+  border-radius: 3px;
+}
+.theme-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.theme-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.theme-card-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ios-label-primary);
+}
+.theme-card-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ios-fill-secondary);
+  color: var(--ios-label-secondary);
+}
+.theme-card-badge.accent {
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+}
+.theme-card-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
 }
 </style>

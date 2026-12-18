@@ -8,6 +8,7 @@ import {
   FolderOpen,
   GitBranch,
   MapPin,
+  PanelRight,
   Save,
   Search,
   Settings,
@@ -24,6 +25,11 @@ const emit = defineEmits<{
   (e: 'open-search'): void
   (e: 'open-settings'): void
   (e: 'trigger-compact'): void
+  (e: 'toggle-right-panel'): void
+}>()
+
+defineProps<{
+  rightPanelOpen?: boolean
 }>()
 
 const archiveStore = useArchiveStore()
@@ -251,61 +257,71 @@ function dotClass(status: string) {
       </span>
 
       <button
-        class="ios-btn ios-btn-soft"
+        class="ios-btn ios-btn-soft compact-btn"
         :disabled="compacting"
+        title="归档本卷并开启新会话"
         @click="emit('trigger-compact')"
       >
         <Archive :size="14" :stroke-width="1.75" aria-hidden="true" />
-        <span>{{ compacting ? '归档中…' : '归档并开新会话' }}</span>
+        <span>{{ compacting ? '归档中…' : '结卷' }}</span>
       </button>
     </div>
 
     <div class="topbar-center">
-      <div class="loc-group" :title="save?.location || ''">
-        <MapPin :size="14" :stroke-width="1.75" aria-hidden="true" class="muted-icon" />
+      <div class="scene-compass" :title="`${save?.location || '未加载存档'} ${save?.time_label ? '· ' + save.time_label : ''}`">
+        <svg class="compass-star" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <polygon points="8,1 10,6 15,8 10,10 8,15 6,10 1,8 6,6" stroke="currentColor" stroke-width="1.2" fill="currentColor" fill-opacity="0.25" />
+        </svg>
+        <MapPin :size="13" :stroke-width="2" aria-hidden="true" class="compass-pin" />
         <span class="loc-text">{{ save?.location || '未加载存档' }}</span>
+        <span v-if="save?.time_label" class="time-sep" aria-hidden="true">·</span>
         <span v-if="save?.time_label" class="time-text">{{ save.time_label }}</span>
+        <svg class="compass-star" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <polygon points="8,1 10,6 15,8 10,10 8,15 6,10 1,8 6,6" stroke="currentColor" stroke-width="1.2" fill="currentColor" fill-opacity="0.25" />
+        </svg>
       </div>
+    </div>
 
+    <div class="topbar-right">
       <div class="center-actions">
-        <button class="ios-btn" title="快速存档 (Ctrl+S)" @click="onQuickSave">
+        <button class="ios-btn icon-label-btn" title="快速存档 (Ctrl+S)" @click="onQuickSave">
           <Save :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>存盘</span>
+          <span class="btn-text">存盘</span>
         </button>
-        <button class="ios-btn" @click="emit('open-slots')">
+        <button class="ios-btn icon-label-btn" title="存读档管理" @click="emit('open-slots')">
           <FolderOpen :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>存读档</span>
+          <span class="btn-text">存读档</span>
         </button>
-        <button class="ios-btn" @click="emit('open-search')">
+        <button class="ios-btn icon-label-btn" title="往卷检索" @click="emit('open-search')">
           <Search :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>往卷检索</span>
+          <span class="btn-text">往卷</span>
         </button>
         <button
           v-if="showClearHistory"
-          class="ios-btn ios-btn-danger"
+          class="ios-btn ios-btn-danger icon-label-btn"
           title="清空当前分支所有历史并重置至 T0（调试用）"
           :disabled="clearing || streaming"
           @click="onClearHistory"
         >
           <Trash2 :size="14" :stroke-width="1.75" aria-hidden="true" />
-          <span>{{ clearing ? '清空中…' : '清空历史' }}</span>
+          <span class="btn-text">{{ clearing ? '清空中…' : '清空' }}</span>
         </button>
       </div>
-    </div>
 
-    <div class="topbar-right">
+      <div class="hud-divider" aria-hidden="true" />
+
       <div class="status-dots">
-        <span class="status-chip" :title="services.llm.message">
+        <span class="status-chip" :title="`LLM: ${services.llm.message}`">
           <i class="dot" :class="dotClass(services.llm.status)" />
           <span>LLM</span>
         </span>
-        <span class="status-chip" :title="services.media.message">
+        <span class="status-chip" :title="`出图: ${services.media.message}`">
           <i class="dot" :class="dotClass(services.media.status)" />
-          <span>出图</span>
+          <span>图</span>
         </span>
-        <span class="status-chip" :title="services.tts.message">
+        <span class="status-chip" :title="`配音: ${services.tts.message}`">
           <i class="dot" :class="dotClass(services.tts.status)" />
-          <span>配音</span>
+          <span>音</span>
         </span>
       </div>
 
@@ -318,8 +334,18 @@ function dotClass(status: string) {
         </span>
       </div>
 
-      <button class="ios-btn ios-btn-icon" aria-label="设置" @click="emit('open-settings')">
-        <Settings :size="16" :stroke-width="1.75" aria-hidden="true" />
+      <button
+        class="ios-btn ios-btn-icon right-toggle-btn"
+        :class="{ active: rightPanelOpen }"
+        title="切换世界态势与在场人物面板"
+        aria-label="切换右侧面板"
+        @click="emit('toggle-right-panel')"
+      >
+        <PanelRight :size="15" :stroke-width="1.8" aria-hidden="true" />
+      </button>
+
+      <button class="ios-btn ios-btn-icon" title="设置" aria-label="设置" @click="emit('open-settings')">
+        <Settings :size="15" :stroke-width="1.8" aria-hidden="true" />
       </button>
     </div>
   </header>
@@ -327,25 +353,74 @@ function dotClass(status: string) {
 
 <style scoped>
 .topbar {
-  height: 52px;
+  height: 50px;
   padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  background: var(--ios-surface-elevated);
-  backdrop-filter: saturate(180%) blur(20px);
+  gap: 10px;
+  background: var(--ios-surface);
   border-bottom: 1px solid var(--ios-separator);
   flex-shrink: 0;
   z-index: 20;
 }
 .topbar-left,
-.topbar-center,
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.topbar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
   min-width: 0;
+}
+.scene-compass {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--ios-accent-soft);
+  border: 1px solid var(--ios-separator-strong);
+  box-shadow: inset 0 0 12px rgba(212, 168, 79, 0.08);
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.compass-star {
+  width: 11px;
+  height: 11px;
+  color: var(--ios-accent);
+  flex-shrink: 0;
+  animation: soulPulse 3.6s ease-in-out infinite;
+}
+.compass-pin {
+  color: var(--ios-accent);
+  flex-shrink: 0;
+}
+.time-sep {
+  color: var(--ios-label-tertiary);
+  font-weight: 600;
+}
+.hud-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--ios-separator);
+  flex-shrink: 0;
+}
+.right-toggle-btn {
+  display: none;
+}
+.right-toggle-btn.active {
+  background: var(--ios-accent-soft);
+  border-color: var(--ios-separator-strong);
+  color: var(--ios-accent);
 }
 .branch-dropdown {
   position: relative;
@@ -557,10 +632,23 @@ function dotClass(status: string) {
   font-family: var(--font-mono);
   color: var(--ios-label-secondary);
 }
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
+  .right-toggle-btn {
+    display: inline-flex;
+  }
   .status-dots,
-  .token-meter {
+  .token-meter,
+  .hud-divider {
     display: none;
+  }
+}
+@media (max-width: 980px) {
+  .icon-label-btn .btn-text {
+    display: none;
+  }
+  .icon-label-btn {
+    width: 32px;
+    padding: 0;
   }
 }
 </style>

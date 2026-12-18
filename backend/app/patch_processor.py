@@ -932,6 +932,86 @@ def _coerce_ui_actions(raw_actions: Any) -> list[dict[str, str]]:
     return result
 
 
+def _coerce_ui_inputs(raw_inputs: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_inputs, list):
+        return []
+    used_keys: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_inputs, start=1):
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or item.get("title") or "").strip()
+        base_key = str(item.get("key") or item.get("id") or label or f"input_{idx}").strip()
+        key = base_key
+        suffix = 2
+        while key in used_keys:
+            key = f"{base_key}_{suffix}"
+            suffix += 1
+        used_keys.add(key)
+        entry: dict[str, Any] = {
+            "key": key,
+            "label": label or key,
+            "placeholder": str(item.get("placeholder") or "").strip(),
+        }
+        if item.get("default_value") is not None:
+            entry["default_value"] = str(item.get("default_value"))
+        result.append(entry)
+    return result
+
+
+def _coerce_ui_choice_groups(raw_groups: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_groups, list):
+        return []
+    used_keys: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for g_idx, grp in enumerate(raw_groups, start=1):
+        if not isinstance(grp, dict):
+            continue
+        title = str(grp.get("title") or grp.get("label") or f"选项组 {g_idx}").strip()
+        raw_key = str(grp.get("key") or grp.get("id") or "").strip()
+        if not raw_key:
+            # Derive clean key from title, e.g. "一、出身" -> "出身"
+            derived = re.sub(r"^[一二三四五六七八九十\d]+[、.．:：\s]+", "", title).strip()
+            raw_key = derived or f"group_{g_idx}"
+        key = raw_key
+        suffix = 2
+        while key in used_keys:
+            key = f"{raw_key}_{suffix}"
+            suffix += 1
+        used_keys.add(key)
+
+        raw_opts = grp.get("options") if isinstance(grp.get("options"), list) else []
+        options: list[dict[str, str]] = []
+        for o_idx, opt in enumerate(raw_opts, start=1):
+            if isinstance(opt, str):
+                label = opt.strip()
+                if label:
+                    options.append({"id": f"opt_{o_idx}", "label": label, "detail": ""})
+            elif isinstance(opt, dict):
+                label = str(opt.get("label") or opt.get("title") or opt.get("text") or "").strip()
+                if not label:
+                    continue
+                opt_id = str(opt.get("id") or opt.get("key") or f"opt_{o_idx}").strip()
+                detail = str(opt.get("detail") or opt.get("desc") or opt.get("description") or "").strip()
+                options.append({"id": opt_id, "label": label, "detail": detail})
+        if not options:
+            continue
+        result.append(
+            {
+                "key": key,
+                "title": title,
+                "description": str(grp.get("description") or grp.get("desc") or "").strip(),
+                "options": options,
+            }
+        )
+    return result
+
+
+_REDUNDANT_FORM_SUBMIT_ACTION_RE = re.compile(
+    r"^(?:[一二三四五六七八九十\d]+[、.．]\s*)?(?:确认设定|确认选择|确认开局|确认并开始|开始第一幕|进入第一幕)"
+)
+
+
 def parse_ui_block(raw_ui: str) -> dict[str, Any] | None:
     """Parse explicit `<<<UI_BLOCK>>>` JSON emitted by the LLM (tolerant of minor key/string quirks)."""
     if not raw_ui or not raw_ui.strip():
@@ -954,14 +1034,21 @@ def parse_ui_block(raw_ui: str) -> dict[str, Any] | None:
             or data.get("选项")
             or []
         )
+        inputs = _coerce_ui_inputs(data.get("inputs"))
+        choice_groups = _coerce_ui_choice_groups(data.get("choice_groups"))
+        actions = _coerce_ui_actions(raw_actions)
+        if inputs or choice_groups:
+            actions = [
+                a for a in actions if not _REDUNDANT_FORM_SUBMIT_ACTION_RE.match((a.get("label") or "").strip())
+            ]
         return {
             "title": data.get("title") or None,
             "subtitle": data.get("subtitle") or None,
             "notice": data.get("notice") or None,
             "stats": data.get("stats") if isinstance(data.get("stats"), list) else [],
-            "inputs": data.get("inputs") if isinstance(data.get("inputs"), list) else [],
-            "choice_groups": data.get("choice_groups") if isinstance(data.get("choice_groups"), list) else [],
-            "actions": _coerce_ui_actions(raw_actions),
+            "inputs": inputs,
+            "choice_groups": choice_groups,
+            "actions": actions,
         }
     except Exception:
         return None

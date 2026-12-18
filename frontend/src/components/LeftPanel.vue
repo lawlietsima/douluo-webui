@@ -2,27 +2,20 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
-  Activity,
-  BookOpen,
-  ChevronDown,
-  ChevronRight,
-  Coins,
   Flame,
-  HardDrive,
   Package,
   Pencil,
   Plus,
-  Shirt,
   Sparkles,
   Trash2,
   User,
-  Users,
   Zap,
 } from 'lucide-vue-next'
 import { useArchiveStore } from '../stores/useArchiveStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useSlotStore } from '../stores/useSlotStore'
 import { useTaskStore } from '../stores/useTaskStore'
+import SvgGameOrnament from './SvgGameOrnament.vue'
 import type { InventoryCategory, InventoryItem } from '../types'
 
 const emit = defineEmits<{
@@ -35,14 +28,11 @@ const sessionStore = useSessionStore()
 const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
-const { save, inventory, portraits, wardrobe } = storeToRefs(archiveStore)
-const { active, streaming, lastSliceHits } = storeToRefs(sessionStore)
-const { slots, volumes, handoffSummary } = storeToRefs(slotStore)
+const { save, inventory, portraits } = storeToRefs(archiveStore)
+const { active, streaming } = storeToRefs(sessionStore)
 
-const leftTab = ref<'character' | 'bag' | 'archive'>('character')
 const invFilter = ref<'all' | InventoryCategory>('all')
 const expandedItemId = ref<string | null>(null)
-const wardrobeOpen = ref(false)
 const showItemEditor = ref(false)
 const editingItemId = ref<string | null>(null)
 
@@ -290,37 +280,7 @@ async function requestDropItem(item: InventoryItem) {
 
 <template>
   <aside class="left-panel">
-    <div class="left-tabs-bar">
-      <div class="ios-segmented left-tabs" role="tablist">
-        <button
-          role="tab"
-          :aria-selected="leftTab === 'character'"
-          :class="{ active: leftTab === 'character' }"
-          @click="leftTab = 'character'"
-        >
-          主角·行囊
-        </button>
-        <button
-          role="tab"
-          :aria-selected="leftTab === 'bag'"
-          :class="{ active: leftTab === 'bag' }"
-          @click="leftTab = 'bag'"
-        >
-          在场·衣柜
-        </button>
-        <button
-          role="tab"
-          :aria-selected="leftTab === 'archive'"
-          :class="{ active: leftTab === 'archive' }"
-          @click="leftTab = 'archive'"
-        >
-          档案
-        </button>
-      </div>
-    </div>
-
     <div class="left-scroll-body">
-    <template v-if="leftTab === 'character'">
       <!-- Protagonist Card -->
       <section class="panel-section">
       <div class="ios-section-title">
@@ -330,12 +290,17 @@ async function requestDropItem(item: InventoryItem) {
         </span>
         <span v-if="save?.turn" class="turn-tag">T{{ save.turn }}</span>
       </div>
-      <div class="ios-card pc-card">
+      <div class="ios-card pc-card game-frame-card">
+        <SvgGameOrnament variant="corners" :active="true" />
+        <SvgGameOrnament variant="flame-border" :active="false" />
         <!-- Hero Header -->
         <div class="pc-hero">
-          <div class="pc-avatar">
-            <img v-if="pcPortraitUrl" :src="pcPortraitUrl" :alt="save?.pc.name || '主角'" />
-            <span v-else>{{ (save?.pc.name || '主').slice(0, 1) }}</span>
+          <div class="pc-avatar-wrap">
+            <SvgGameOrnament variant="halo" />
+            <div class="pc-avatar">
+              <img v-if="pcPortraitUrl" :src="pcPortraitUrl" :alt="save?.pc.name || '主角'" />
+              <span v-else>{{ (save?.pc.name || '主').slice(0, 1) }}</span>
+            </div>
           </div>
           <div class="pc-identity">
             <div class="pc-name-row">
@@ -387,7 +352,11 @@ async function requestDropItem(item: InventoryItem) {
               class="ring-chip"
               :class="`tier-${ring.tier}`"
             >
-              <span class="ring-orb" aria-hidden="true" />
+              <svg class="ring-orb-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" class="ring-outer" stroke-width="2" />
+                <circle cx="12" cy="12" r="5.5" class="ring-inner" stroke-width="1.2" stroke-dasharray="4 3" />
+                <circle cx="12" cy="12" r="2" class="ring-core" />
+              </svg>
               <div class="ring-info">
                 <span class="ring-name">{{ ring.name }}</span>
                 <span v-if="ring.tierText" class="ring-tier">{{ ring.tierText }}</span>
@@ -491,130 +460,6 @@ async function requestDropItem(item: InventoryItem) {
         <div v-else class="empty-hint">暂无物品</div>
       </div>
     </section>
-    </template>
-
-    <template v-else-if="leftTab === 'bag'">
-    <!-- Present Characters Portraits -->
-    <section class="panel-section">
-      <div class="ios-section-title">
-        <span class="title-with-icon">
-          <Users :size="13" :stroke-width="1.75" aria-hidden="true" />
-          在场角色
-        </span>
-        <span>{{ presentCharacters.length }}</span>
-      </div>
-      <div class="ios-card chars-card">
-        <div v-if="presentCharacters.length" class="char-pills">
-          <button
-            v-for="name in presentCharacters"
-            :key="name"
-            class="char-pill"
-            :title="`查看 ${name}（0 Token）`"
-            @click="inspectCharacter(name)"
-          >
-            <span class="char-pill-avatar">
-              <img v-if="portraitUrl(name)" :src="portraitUrl(name)!" :alt="name" loading="lazy" />
-              <span v-else>{{ name.slice(0, 1) }}</span>
-            </span>
-            <span class="char-pill-name">{{ name }}</span>
-          </button>
-        </div>
-        <div v-else class="empty-hint">当前场景无在场同行角色</div>
-      </div>
-    </section>
-
-    <!-- Wardrobe Accordion -->
-    <section class="panel-section">
-      <button class="ios-card accordion-trigger" @click="wardrobeOpen = !wardrobeOpen">
-        <span class="title-with-icon">
-          <Shirt :size="14" :stroke-width="1.75" aria-hidden="true" />
-          衣柜与换装
-        </span>
-        <ChevronDown v-if="wardrobeOpen" :size="15" :stroke-width="1.75" aria-hidden="true" />
-        <ChevronRight v-else :size="15" :stroke-width="1.75" aria-hidden="true" />
-      </button>
-      <div v-if="wardrobeOpen" class="ios-card wardrobe-body">
-        <div v-if="wardrobe.options.length" class="wardrobe-list">
-          <button
-            v-for="opt in wardrobe.options"
-            :key="opt.label"
-            class="wardrobe-item"
-            @click="triggerOutfit(opt.label)"
-          >
-            <span class="w-label">{{ opt.label }}</span>
-            <span v-if="opt.description" class="w-desc">{{ opt.description }}</span>
-          </button>
-        </div>
-        <div v-else class="empty-hint">未检测到换装菜单条目</div>
-      </div>
-    </section>
-    </template>
-
-    <template v-else>
-      <!-- Archive: Slots, Handoff Memory & Slice Hits -->
-      <section class="panel-section">
-        <div class="ios-section-title">
-          <span class="title-with-icon">
-            <HardDrive :size="13" :stroke-width="1.75" aria-hidden="true" />
-            分卷与槽位
-          </span>
-          <button class="text-link" @click="emit('open-slots')">管理</button>
-        </div>
-        <div class="ios-card section-card">
-          <div v-if="slots.length" class="slot-list">
-            <button
-              v-for="sl in slots.slice(0, 5)"
-              :key="sl.slot_id"
-              class="slot-item"
-              @click="emit('open-slots')"
-            >
-              <div class="slot-top">
-                <span class="slot-badge" :class="sl.slot_type">{{ slotBadge(sl.slot_type) }}</span>
-                <span class="slot-label">{{ sl.label }}</span>
-              </div>
-              <span class="slot-meta">{{ sl.turn_range }} · {{ sl.location || sl.slot_id }}</span>
-            </button>
-          </div>
-          <div v-else class="empty-hint">暂无存档槽位</div>
-        </div>
-      </section>
-
-      <section class="panel-section">
-        <div class="ios-section-title">
-          <span class="title-with-icon">
-            <BookOpen :size="13" :stroke-width="1.75" aria-hidden="true" />
-            交接记忆 ({{ volumes.length }} 卷)
-          </span>
-        </div>
-        <div class="ios-card section-card">
-          <div v-if="handoffSummary" class="handoff-preview">
-            <div class="hp-title">上卷：第{{ handoffSummary.episode }}卷 · {{ handoffSummary.title }}</div>
-            <p v-if="handoffSummary.scene_end_snapshot" class="hp-snap">
-              {{ handoffSummary.scene_end_snapshot }}
-            </p>
-          </div>
-          <div v-else class="empty-hint">第 1 卷进行中，尚无交接纪要</div>
-          <button class="ios-btn ios-btn-soft full-btn mt-6" @click="emit('open-handoff-edit')">
-            编辑卷纲与交接纪要
-          </button>
-        </div>
-      </section>
-
-      <section class="panel-section">
-        <div class="ios-section-title">
-          <span class="title-with-icon">
-            <Activity :size="13" :stroke-width="1.75" aria-hidden="true" />
-            本轮索引切片
-          </span>
-        </div>
-        <div class="ios-card section-card">
-          <div v-if="lastSliceHits.length" class="slice-tags">
-            <span v-for="hit in lastSliceHits" :key="hit" class="slice-tag">{{ hit }}</span>
-          </div>
-          <div v-else class="empty-hint">本轮未触发设定切片</div>
-        </div>
-      </section>
-    </template>
     </div>
 
     <!-- Manual Item Editor Modal -->
@@ -706,30 +551,62 @@ async function requestDropItem(item: InventoryItem) {
   padding: 12px;
 }
 .pc-card {
-  padding: 12px;
+  position: relative;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+.card-trace-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+.trace-rect {
+  fill: none;
+  stroke: var(--ios-accent);
+  stroke-width: 1.25;
+  stroke-dasharray: 48 192;
+  stroke-linecap: round;
+  opacity: 0.45;
+  animation: borderTrace 8s linear infinite;
+}
 .pc-hero {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
+  padding: 4px 2px;
+  position: relative;
+  z-index: 2;
+}
+.pc-avatar-wrap {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .pc-avatar {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
   flex-shrink: 0;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, var(--ios-accent) 0%, #6366f1 100%);
-  color: #ffffff;
-  font-size: 17px;
+  background: linear-gradient(135deg, var(--ios-accent) 0%, #8a5a18 100%);
+  color: var(--ios-on-accent);
+  font-size: 18px;
   font-weight: 700;
-  box-shadow: 0 2px 8px rgba(0, 122, 255, 0.22);
+  border: 1.5px solid var(--ios-separator-strong);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
 }
 .pc-avatar img {
   width: 100%;
@@ -870,45 +747,52 @@ async function requestDropItem(item: InventoryItem) {
   border: 1px solid var(--ios-separator);
   min-width: 0;
 }
-.ring-orb {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
+.ring-orb-svg {
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
-  border: 2.5px solid #94a3b8;
-  box-sizing: border-box;
+  color: #94a3b8;
 }
-.ring-chip.tier-white .ring-orb {
-  border-color: #94a3b8;
-  background: rgba(148, 163, 184, 0.16);
+.ring-orb-svg .ring-outer {
+  stroke: currentColor;
+  opacity: 0.9;
 }
-.ring-chip.tier-yellow .ring-orb {
-  border-color: #eab308;
-  background: rgba(234, 179, 8, 0.2);
-  box-shadow: 0 0 6px rgba(234, 179, 8, 0.35);
+.ring-orb-svg .ring-inner {
+  stroke: currentColor;
+  opacity: 0.72;
+  transform-origin: 12px 12px;
+  animation: soulSpinSlow 10s linear infinite;
 }
-.ring-chip.tier-purple .ring-orb {
-  border-color: #9333ea;
-  background: rgba(147, 51, 234, 0.18);
-  box-shadow: 0 0 6px rgba(147, 51, 234, 0.35);
+.ring-orb-svg .ring-core {
+  fill: currentColor;
+  opacity: 0.85;
 }
-.ring-chip.tier-black .ring-orb {
-  border-color: #1e293b;
-  background: rgba(30, 41, 59, 0.25);
-  box-shadow: 0 0 6px rgba(30, 41, 59, 0.35);
+.ring-chip.tier-white .ring-orb-svg {
+  color: #94a3b8;
 }
-.ring-chip.tier-red .ring-orb {
-  border-color: #ef4444;
-  background: rgba(239, 68, 68, 0.22);
-  box-shadow: 0 0 7px rgba(239, 68, 68, 0.45);
+.ring-chip.tier-yellow .ring-orb-svg {
+  color: #eab308;
+  filter: drop-shadow(0 0 4px rgba(234, 179, 8, 0.45));
+}
+.ring-chip.tier-purple .ring-orb-svg {
+  color: #a855f7;
+  filter: drop-shadow(0 0 4px rgba(168, 85, 247, 0.45));
+}
+.ring-chip.tier-black .ring-orb-svg {
+  color: #475569;
+  filter: drop-shadow(0 0 4px rgba(71, 85, 105, 0.45));
+}
+.ring-chip.tier-red .ring-orb-svg {
+  color: #ef4444;
+  filter: drop-shadow(0 0 5px rgba(239, 68, 68, 0.55));
 }
 .ring-chip.tier-empty {
   border-style: dashed;
   opacity: 0.72;
 }
-.ring-chip.tier-empty .ring-orb {
-  border-style: dashed;
-  border-color: #cbd5e1;
+.ring-chip.tier-empty .ring-orb-svg {
+  color: #94a3b8;
+  opacity: 0.45;
 }
 .ring-info {
   display: flex;

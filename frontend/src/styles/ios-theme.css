@@ -1,59 +1,65 @@
 :root {
-  --ios-bg-grouped: #f2f2f7;
-  --ios-surface: #ffffff;
-  --ios-bg-elevated: #ffffff;
-  --ios-surface-elevated: rgba(255, 255, 255, 0.86);
-  --ios-fill-primary: rgba(118, 118, 128, 0.12);
-  --ios-fill-secondary: rgba(118, 118, 128, 0.08);
-  --ios-fill-hover: rgba(118, 118, 128, 0.16);
+  color-scheme: light;
+  --ios-bg-grouped: #ede6d8;
+  --ios-surface: #faf6ee;
+  --ios-bg-elevated: #fffdf8;
+  --ios-surface-elevated: rgba(250, 246, 238, 0.92);
+  --ios-fill-primary: rgba(110, 82, 46, 0.11);
+  --ios-fill-secondary: rgba(110, 82, 46, 0.07);
+  --ios-fill-hover: rgba(110, 82, 46, 0.16);
 
-  --ios-label-primary: #1c1c1e;
-  --ios-label-secondary: #5a5a5e;
-  --ios-label-tertiary: #6c6c70;
+  --ios-label-primary: #241e18;
+  --ios-label-secondary: #5c5144;
+  --ios-label-tertiary: #847768;
 
-  --ios-separator: rgba(60, 60, 67, 0.12);
-  --ios-separator-strong: rgba(60, 60, 67, 0.22);
+  --ios-separator: rgba(92, 72, 46, 0.15);
+  --ios-separator-strong: rgba(92, 72, 46, 0.28);
 
-  --ios-accent: #007aff;
-  --ios-accent-hover: #0066d6;
-  --ios-accent-soft: rgba(0, 122, 255, 0.1);
-  --ios-on-accent: #ffffff;
+  --ios-accent: #a65e14;
+  --ios-accent-hover: #8a4c0e;
+  --ios-accent-soft: rgba(166, 94, 20, 0.12);
+  --ios-on-accent: #fffaf2;
 
-  --ios-green: #248a3d;
-  --ios-green-dot: #34c759;
-  --ios-green-soft: rgba(52, 199, 89, 0.12);
+  --ios-green: #22723c;
+  --ios-green-dot: #2ea043;
+  --ios-green-soft: rgba(46, 160, 67, 0.12);
 
   --ios-orange: #b25000;
-  --ios-orange-dot: #ff9500;
-  --ios-orange-soft: rgba(255, 149, 0, 0.14);
+  --ios-orange-dot: #d97706;
+  --ios-orange-soft: rgba(217, 119, 6, 0.14);
 
-  --ios-red: #d70015;
-  --ios-red-dot: #ff3b30;
-  --ios-red-soft: rgba(255, 59, 48, 0.12);
+  --ios-red: #b91c1c;
+  --ios-red-dot: #dc2626;
+  --ios-red-soft: rgba(220, 38, 38, 0.11);
 
-  --ios-gray-dot: #8e8e93;
+  --ios-gray-dot: #847768;
 
-  --user-bubble-bg: #007aff;
-  --user-bubble-border: transparent;
-  --user-bubble-text: #ffffff;
-  --ch-badge-bg: rgba(255, 255, 255, 0.24);
-  --ch-badge-text: #ffffff;
-  --asst-card-bg: #f7f8fb;
-  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, #ffffff 62%);
-  --opt-hover-bg: #f8fbff;
-  --opt-hover-border: rgba(0, 122, 255, 0.5);
-  --opt-selected-bg: rgba(0, 122, 255, 0.08);
+  --stage-bg: radial-gradient(ellipse at 50% 0%, rgba(166, 94, 20, 0.06) 0%, transparent 65%), #e7dfd0;
+  --user-bubble-bg: linear-gradient(135deg, #f5ead8 0%, #ede0cb 100%);
+  --user-bubble-border: rgba(166, 94, 20, 0.34);
+  --user-bubble-text: #2a2016;
+  --ch-badge-bg: rgba(166, 94, 20, 0.16);
+  --ch-badge-text: #8a4c0e;
+  --asst-card-bg: #faf6ee;
+  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, rgba(250, 246, 238, 0.96) 65%);
+  --opt-hover-bg: rgba(166, 94, 20, 0.07);
+  --opt-hover-border: rgba(166, 94, 20, 0.45);
+  --opt-selected-bg: rgba(166, 94, 20, 0.13);
+
+  --scrollbar-thumb: rgba(110, 82, 46, 0.28);
+  --scrollbar-track: transparent;
 
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius-lg: 14px;
   --radius-pill: 9999px;
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-sheet: 0 20px 50px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 2px 8px rgba(45, 32, 16, 0.06);
+  --shadow-float: 0 12px 32px rgba(45, 32, 16, 0.14);
+  --shadow-sheet: 0 22px 54px rgba(36, 26, 14, 0.2), 0 2px 8px rgba(36, 26, 14, 0.08);
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --transition-fast: 150ms cubic-bezier(0.25, 0.1, 0.25, 1);
@@ -61,23 +67,24 @@
 }
 
 :root[data-theme="dark"] {
-  --ios-bg-grouped: #0b0e15;
-  --ios-surface: #131823;
-  --ios-bg-elevated: #181f2e;
-  --ios-surface-elevated: rgba(19, 24, 35, 0.88);
-  --ios-fill-primary: rgba(212, 168, 79, 0.14);
-  --ios-fill-secondary: rgba(148, 163, 184, 0.1);
+  color-scheme: dark;
+  --ios-bg-grouped: #090c12;
+  --ios-surface: #111622;
+  --ios-bg-elevated: #171e2e;
+  --ios-surface-elevated: rgba(17, 22, 34, 0.9);
+  --ios-fill-primary: rgba(212, 168, 79, 0.13);
+  --ios-fill-secondary: rgba(148, 163, 184, 0.09);
   --ios-fill-hover: rgba(212, 168, 79, 0.2);
 
-  --ios-label-primary: #ece9e2;
-  --ios-label-secondary: #a1a9ba;
-  --ios-label-tertiary: #737d91;
+  --ios-label-primary: #ece7dc;
+  --ios-label-secondary: #a4adc0;
+  --ios-label-tertiary: #707a90;
 
   --ios-separator: rgba(212, 168, 79, 0.14);
   --ios-separator-strong: rgba(212, 168, 79, 0.28);
 
   --ios-accent: #d4a84f;
-  --ios-accent-hover: #e2b862;
+  --ios-accent-hover: #e3ba64;
   --ios-accent-soft: rgba(212, 168, 79, 0.14);
   --ios-on-accent: #10131a;
 
@@ -95,19 +102,80 @@
 
   --ios-gray-dot: #64748b;
 
-  --user-bubble-bg: linear-gradient(135deg, #253048 0%, #1b2437 100%);
-  --user-bubble-border: rgba(212, 168, 79, 0.28);
-  --user-bubble-text: #ece9e2;
+  --stage-bg: radial-gradient(ellipse at 50% 0%, rgba(212, 168, 79, 0.06) 0%, transparent 62%), #080b10;
+  --user-bubble-bg: linear-gradient(135deg, #1d263a 0%, #151c2c 100%);
+  --user-bubble-border: rgba(212, 168, 79, 0.3);
+  --user-bubble-text: #ece7dc;
   --ch-badge-bg: rgba(212, 168, 79, 0.2);
-  --ch-badge-text: #d4a84f;
-  --asst-card-bg: #151b28;
-  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, rgba(19, 24, 35, 0.72) 65%);
+  --ch-badge-text: #e3ba64;
+  --asst-card-bg: #121825;
+  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, rgba(18, 24, 37, 0.85) 65%);
   --opt-hover-bg: rgba(212, 168, 79, 0.08);
   --opt-hover-border: rgba(212, 168, 79, 0.55);
-  --opt-selected-bg: rgba(212, 168, 79, 0.14);
+  --opt-selected-bg: rgba(212, 168, 79, 0.15);
 
-  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(212, 168, 79, 0.18);
+  --scrollbar-thumb: rgba(212, 168, 79, 0.25);
+  --scrollbar-track: transparent;
+
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.55);
+  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(212, 168, 79, 0.2);
+}
+
+:root[data-theme="jade"] {
+  color-scheme: dark;
+  --ios-bg-grouped: #071210;
+  --ios-surface: #0d1d1a;
+  --ios-bg-elevated: #122622;
+  --ios-surface-elevated: rgba(13, 29, 26, 0.92);
+  --ios-fill-primary: rgba(45, 212, 191, 0.14);
+  --ios-fill-secondary: rgba(148, 210, 195, 0.09);
+  --ios-fill-hover: rgba(45, 212, 191, 0.22);
+
+  --ios-label-primary: #e4f2ee;
+  --ios-label-secondary: #92b8ae;
+  --ios-label-tertiary: #5d857b;
+
+  --ios-separator: rgba(45, 212, 191, 0.16);
+  --ios-separator-strong: rgba(45, 212, 191, 0.32);
+
+  --ios-accent: #2dd4bf;
+  --ios-accent-hover: #5eead4;
+  --ios-accent-soft: rgba(45, 212, 191, 0.15);
+  --ios-on-accent: #051814;
+
+  --ios-green: #4ade80;
+  --ios-green-dot: #34d399;
+  --ios-green-soft: rgba(52, 211, 153, 0.15);
+
+  --ios-orange: #fbbf24;
+  --ios-orange-dot: #f59e0b;
+  --ios-orange-soft: rgba(245, 158, 11, 0.16);
+
+  --ios-red: #fb7185;
+  --ios-red-dot: #f43f5e;
+  --ios-red-soft: rgba(244, 63, 94, 0.15);
+
+  --ios-gray-dot: #64827a;
+
+  --stage-bg: radial-gradient(ellipse at 50% 0%, rgba(45, 212, 191, 0.07) 0%, transparent 62%), #060f0d;
+  --user-bubble-bg: linear-gradient(135deg, #132d28 0%, #0d211d 100%);
+  --user-bubble-border: rgba(45, 212, 191, 0.34);
+  --user-bubble-text: #e4f2ee;
+  --ch-badge-bg: rgba(45, 212, 191, 0.22);
+  --ch-badge-text: #5eead4;
+  --asst-card-bg: #0e201c;
+  --scene-banner-bg: linear-gradient(90deg, var(--sh-wash) 0%, rgba(13, 29, 26, 0.85) 65%);
+  --opt-hover-bg: rgba(45, 212, 191, 0.09);
+  --opt-hover-border: rgba(45, 212, 191, 0.55);
+  --opt-selected-bg: rgba(45, 212, 191, 0.16);
+
+  --scrollbar-thumb: rgba(45, 212, 191, 0.28);
+  --scrollbar-track: transparent;
+
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(45, 212, 191, 0.04);
+  --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.58);
+  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(45, 212, 191, 0.22);
 }
 
 *,
@@ -155,20 +223,32 @@ button:disabled {
   outline-offset: 2px;
 }
 
-/* Custom thin scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+::selection {
+  background: var(--ios-accent-soft);
+  color: var(--ios-label-primary);
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+
+/* Custom thin scrollbars (standards-first + WebKit fallback) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
-::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.25);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.42);
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
 }
 
 /* Reusable primitives */
@@ -381,5 +461,133 @@ button:disabled {
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Global RPG & Soul-Power SVG Animation Keyframes */
+@keyframes soulSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes soulSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes soulPulse {
+  0%,
+  100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes borderTrace {
+  to {
+    stroke-dashoffset: -240;
+  }
+}
+
+@keyframes floatDiamond {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(45deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(45deg);
+  }
+}
+
+@keyframes flameFlicker {
+  0%,
+  100% {
+    transform: scaleY(1) scaleX(1) skewX(0deg);
+    opacity: 0.85;
+  }
+  25% {
+    transform: scaleY(1.18) scaleX(0.95) skewX(-3deg);
+    opacity: 1;
+  }
+  50% {
+    transform: scaleY(0.92) scaleX(1.04) skewX(2deg);
+    opacity: 0.88;
+  }
+  75% {
+    transform: scaleY(1.12) scaleX(0.97) skewX(3deg);
+    opacity: 0.98;
+  }
+}
+
+@keyframes fireWave {
+  0%,
+  100% {
+    transform: scaleY(1) translateY(0px);
+  }
+  50% {
+    transform: scaleY(1.24) translateY(-2px);
+  }
+}
+
+@keyframes fireWaveAlt {
+  0%,
+  100% {
+    transform: scaleY(1.15) translateY(-1px);
+  }
+  50% {
+    transform: scaleY(0.85) translateY(1px);
+  }
+}
+
+@keyframes emberRise {
+  0% {
+    transform: translateY(4px) scale(0.7);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-22px) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes plumeSway {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.04) rotate(1.8deg);
+  }
+}
+
+@keyframes flameFlow {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -160;
+  }
+}
+
+@keyframes flameFlowReverse {
+  0% {
+    stroke-dashoffset: -160;
+  }
+  100% {
+    stroke-dashoffset: 0;
   }
 }

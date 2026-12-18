@@ -1,36 +1,68 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   Activity,
   BookOpen,
   ChevronDown,
   ChevronRight,
-  // Compass,
+  Compass,
   HardDrive,
+  Shirt,
+  Users,
 } from 'lucide-vue-next'
-// import { useArchiveStore } from '../stores/useArchiveStore'
+import { useArchiveStore } from '../stores/useArchiveStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useSlotStore } from '../stores/useSlotStore'
 import { useTaskStore } from '../stores/useTaskStore'
+import SvgGameOrnament from './SvgGameOrnament.vue'
 
 const emit = defineEmits<{
   (e: 'open-slots'): void
   (e: 'open-handoff-edit'): void
 }>()
 
-// const archiveStore = useArchiveStore()
+const archiveStore = useArchiveStore()
 const sessionStore = useSessionStore()
 const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
-// const { quests } = storeToRefs(archiveStore)
+const { save, portraits, wardrobe } = storeToRefs(archiveStore)
 const { lastSliceHits } = storeToRefs(sessionStore)
 const { slots, volumes, handoffSummary } = storeToRefs(slotStore)
-const { tasks } = storeToRefs(taskStore)
 
+const wardrobeOpen = ref(false)
 const memoryOpen = ref(false)
-const diagOpen = ref(true)
+const diagOpen = ref(false)
+
+const presentCharacters = computed(() => save.value?.present_characters || [])
+
+const cleanSituation = computed(() => {
+  const raw = (save.value?.situation || '').trim()
+  if (!raw) return ''
+  // If backend returned full markdown dump (starts with "# 跑团存档"), skip redundant dump
+  if (raw.startsWith('# 跑团存档') || raw.includes('## 主角面板')) {
+    const m = raw.match(/##\s*当前局势\s*([\s\S]*?)(?=##|$)/)
+    if (m && m[1]?.trim()) return m[1].trim()
+    return ''
+  }
+  return raw
+})
+
+function portraitUrl(name: string): string | null {
+  const rel = portraits.value[name]
+  if (!rel) return null
+  return `/api/assets/file?ref=${encodeURIComponent(rel)}`
+}
+
+function inspectCharacter(name: string) {
+  sessionStore.runLocalCommand('查看', name)
+}
+
+function triggerOutfit(label: string) {
+  sessionStore.draftInput = `换衣 ${label}`
+  taskStore.notify(`已填入换衣指令：${label}`, 'info')
+}
 
 function slotBadge(type: string) {
   if (type === 'auto_episode') return '结卷'
@@ -41,34 +73,74 @@ function slotBadge(type: string) {
 
 <template>
   <aside class="right-panel">
-    <!-- 支线台账模块暂已注释
-    <section class="panel-section">
+    <!-- Current Situation HUD -->
+    <section v-if="cleanSituation" class="panel-section">
       <div class="ios-section-title">
         <span class="title-with-icon">
           <Compass :size="13" :stroke-width="1.75" aria-hidden="true" />
-          支线台账
+          当前局势
         </span>
-        <span>{{ quests.length }}</span>
       </div>
-      <div class="ios-card section-card">
-        <div v-if="quests.length" class="quest-list">
-          <div v-for="(q, idx) in quests" :key="idx" class="quest-row">
-            <div class="quest-head">
-              <span class="quest-name">{{ q.name }}</span>
-              <span
-                class="q-status"
-                :class="q.status.includes('完成') ? 'done' : 'active'"
-              >
-                {{ q.status }}
-              </span>
-            </div>
-            <p v-if="q.note" class="quest-note">{{ q.note }}</p>
-          </div>
-        </div>
-        <div v-else class="empty-hint">暂无支线记录</div>
+      <div class="ios-card section-card situation-card">
+        <p class="situation-text">{{ cleanSituation }}</p>
       </div>
     </section>
-    -->
+
+    <!-- Present Characters -->
+    <section class="panel-section">
+      <div class="ios-section-title">
+        <span class="title-with-icon">
+          <Users :size="13" :stroke-width="1.75" aria-hidden="true" />
+          在场人物
+        </span>
+        <span class="count-pill">{{ presentCharacters.length }}</span>
+      </div>
+      <div class="ios-card section-card party-card">
+        <SvgGameOrnament variant="corners" />
+        <div v-if="presentCharacters.length" class="char-pills">
+          <button
+            v-for="name in presentCharacters"
+            :key="name"
+            class="char-pill"
+            :title="`查看 ${name}（0 Token）`"
+            @click="inspectCharacter(name)"
+          >
+            <span class="char-pill-avatar">
+              <img v-if="portraitUrl(name)" :src="portraitUrl(name)!" :alt="name" loading="lazy" />
+              <span v-else>{{ name.slice(0, 1) }}</span>
+            </span>
+            <span class="char-pill-name">{{ name }}</span>
+          </button>
+        </div>
+        <div v-else class="empty-hint">当前场景无在场同行角色</div>
+      </div>
+    </section>
+
+    <!-- Wardrobe Accordion -->
+    <section class="panel-section">
+      <button class="ios-card accordion-trigger" @click="wardrobeOpen = !wardrobeOpen">
+        <span class="title-with-icon">
+          <Shirt :size="14" :stroke-width="1.75" aria-hidden="true" />
+          衣柜与换装
+        </span>
+        <ChevronDown v-if="wardrobeOpen" :size="15" :stroke-width="1.75" aria-hidden="true" />
+        <ChevronRight v-else :size="15" :stroke-width="1.75" aria-hidden="true" />
+      </button>
+      <div v-if="wardrobeOpen" class="ios-card section-card mt-6">
+        <div v-if="wardrobe.options.length" class="wardrobe-list">
+          <button
+            v-for="opt in wardrobe.options"
+            :key="opt.label"
+            class="wardrobe-item"
+            @click="triggerOutfit(opt.label)"
+          >
+            <span class="w-label">{{ opt.label }}</span>
+            <span v-if="opt.description" class="w-desc">{{ opt.description }}</span>
+          </button>
+        </div>
+        <div v-else class="empty-hint">未检测到换装菜单条目</div>
+      </div>
+    </section>
 
     <!-- Quick Slots -->
     <section class="panel-section">
@@ -368,5 +440,95 @@ function slotBadge(type: string) {
 .empty-hint.left {
   text-align: left;
   padding: 2px 0;
+}
+.situation-card {
+  background: var(--ios-surface);
+}
+.situation-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ios-label-primary);
+}
+.count-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--ios-fill-secondary);
+  color: var(--ios-label-secondary);
+}
+.char-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.char-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ios-separator);
+  background: var(--ios-bg-grouped);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.party-card {
+  position: relative;
+}
+.char-pill:hover {
+  border-color: var(--ios-accent);
+  background: var(--ios-accent-soft);
+  transform: translateY(-1px);
+}
+.char-pill-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ios-accent-soft);
+  border: 1.5px solid var(--ios-separator-strong);
+  color: var(--ios-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.char-pill-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wardrobe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wardrobe-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ios-separator);
+  background: var(--ios-bg-grouped);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wardrobe-item:hover {
+  border-color: var(--ios-accent);
+  background: var(--ios-accent-soft);
+}
+.w-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ios-label-primary);
+}
+.w-desc {
+  font-size: 11.5px;
+  color: var(--ios-label-secondary);
 }
 </style>

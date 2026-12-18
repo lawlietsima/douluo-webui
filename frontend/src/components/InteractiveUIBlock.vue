@@ -21,21 +21,56 @@ const customChoices = reactive<Record<string, string>>({})
 
 const isLocked = computed(() => Boolean(props.disabled || props.readonly))
 
+// Normalize inputs & choice_groups so missing/duplicate keys in legacy or malformed LLM outputs
+// can never collapse multiple choice groups into a single shared radio group.
+const normalizedInputs = computed(() => {
+  const used = new Set<string>()
+  return (props.block.inputs || []).map((inp, idx) => {
+    const rawKey = (inp.key || inp.label || `input_${idx + 1}`).trim()
+    let key = rawKey
+    let n = 2
+    while (used.has(key)) {
+      key = `${rawKey}_${n++}`
+    }
+    used.add(key)
+    return { ...inp, key }
+  })
+})
+
+const normalizedGroups = computed(() => {
+  const used = new Set<string>()
+  return (props.block.choice_groups || []).map((grp, idx) => {
+    const derived = (grp.title || '').trim().replace(/^[一二三四五六七八九十\d]+[、.．:：\s]+/, '')
+    const rawKey = (grp.key || derived || `group_${idx + 1}`).trim()
+    let key = rawKey
+    let n = 2
+    while (used.has(key)) {
+      key = `${rawKey}_${n++}`
+    }
+    used.add(key)
+    const options = (grp.options || []).map((opt, oIdx) => ({
+      ...opt,
+      id: (opt.id || `opt_${oIdx + 1}`).trim(),
+    }))
+    return { ...grp, key, options }
+  })
+})
+
 // Initialize defaults
-for (const inp of props.block.inputs || []) {
+for (const inp of normalizedInputs.value) {
   if (inp.default_value && !inputValues[inp.key]) {
     inputValues[inp.key] = inp.default_value
   }
 }
 
 const hasForm = computed(
-  () => (props.block.inputs?.length || 0) > 0 || (props.block.choice_groups?.length || 0) > 0,
+  () => normalizedInputs.value.length > 0 || normalizedGroups.value.length > 0,
 )
 
 const showStats = computed(() => hasForm.value && (props.block.stats?.length || 0) > 0)
 
 const isCompactForm = computed(
-  () => (props.block.choice_groups?.length || 0) >= 2 || Boolean(props.flush),
+  () => normalizedGroups.value.length >= 2 || Boolean(props.flush),
 )
 
 const CN_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
@@ -47,9 +82,23 @@ function isFreeActionItem(act: { label: string; detail?: string }): boolean {
   )
 }
 
+function isRedundantFormSubmitAction(act: { label: string; detail?: string }): boolean {
+  return /^(?:[一二三四五六七八九十\d]+[、.．]\s*)?(?:确认设定|确认选择|确认开局|确认并开始|开始第一幕|进入第一幕)/.test(
+    (act.label || '').trim(),
+  )
+}
+
 const concreteActions = computed(() =>
   (props.block.actions || []).filter((a) => !isFreeActionItem(a)),
 )
+
+const visibleActions = computed(() => {
+  const list = props.block.actions || []
+  if (hasForm.value) {
+    return list.filter((a) => !isRedundantFormSubmitAction(a))
+  }
+  return concreteActions.value
+})
 
 const freeActionPlaceholder = computed(() => {
   const hit = (props.block.actions || []).find((a) => isFreeActionItem(a))
@@ -77,14 +126,14 @@ function handleFreeKeydown(ev: KeyboardEvent) {
 }
 
 const choiceProgress = computed(() => {
-  const total = props.block.choice_groups?.length || 0
+  const total = normalizedGroups.value.length
   if (!total) return null
-  const picked = (props.block.choice_groups || []).filter((g) => Boolean(selectedChoices[g.key])).length
+  const picked = normalizedGroups.value.filter((g) => Boolean(selectedChoices[g.key])).length
   return { picked, total }
 })
 
 function isCustomOption(label: string): boolean {
-  return /别的|自由|自定义|你说/.test(label)
+  return /别的|别处|自由|自定义|自定|你说/.test(label)
 }
 
 function selectOption(groupKey: string, label: string) {
@@ -94,11 +143,11 @@ function selectOption(groupKey: string, label: string) {
 
 function buildComposedText(): string {
   const parts: string[] = []
-  for (const inp of props.block.inputs || []) {
+  for (const inp of normalizedInputs.value) {
     const val = (inputValues[inp.key] ?? inp.default_value ?? '').trim()
-    if (val) parts.push(`${inp.key}：${val}`)
+    if (val) parts.push(`${inp.label || inp.key}：${val}`)
   }
-  for (const grp of props.block.choice_groups || []) {
+  for (const grp of normalizedGroups.value) {
     const picked = selectedChoices[grp.key]
     if (!picked) continue
     if (isCustomOption(picked) && customChoices[grp.key]?.trim()) {
@@ -135,7 +184,7 @@ function fillForm() {
       <div v-if="block.notice" class="ub-notice">{{ block.notice }}</div>
     </div>
 
-    <div v-if="showStats || block.inputs?.length" class="ub-meta-row">
+    <div v-if="showStats || normalizedInputs.length" class="ub-meta-row">
       <div v-if="showStats" class="ub-stats">
         <div v-for="(st, i) in block.stats" :key="i" class="stat-pill">
           <span class="st-k">{{ st.label }}</span>
@@ -143,8 +192,8 @@ function fillForm() {
         </div>
       </div>
 
-      <div v-if="block.inputs?.length" class="ub-inputs">
-        <label v-for="inp in block.inputs" :key="inp.key" class="ub-field">
+      <div v-if="normalizedInputs.length" class="ub-inputs">
+        <label v-for="inp in normalizedInputs" :key="inp.key" class="ub-field">
           <span class="ub-field-label">{{ inp.label }}</span>
           <input
             v-model="inputValues[inp.key]"
@@ -157,7 +206,7 @@ function fillForm() {
       </div>
     </div>
 
-    <div v-for="grp in block.choice_groups || []" :key="grp.key" class="ub-group">
+    <div v-for="grp in normalizedGroups" :key="grp.key" class="ub-group">
       <div class="ub-group-head">
         <span class="ub-group-title">{{ grp.title }}</span>
         <span v-if="grp.description" class="ub-group-desc" :title="grp.description">{{ grp.description }}</span>
@@ -217,9 +266,9 @@ function fillForm() {
       </div>
     </div>
 
-    <div v-if="block.actions?.length" class="ub-actions">
+    <div v-if="visibleActions.length || (!hasForm && !props.readonly)" class="ub-actions">
       <div
-        v-for="(act, idx) in hasForm ? block.actions : concreteActions"
+        v-for="(act, idx) in visibleActions"
         :key="idx"
         class="act-row"
       >
@@ -229,6 +278,20 @@ function fillForm() {
           :disabled="isLocked"
           @click="!isLocked && emit('send', act.label)"
         >
+          <svg class="act-diamond" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path
+              d="M9 1.5 C11.2 5, 13.5 6.8, 13 10.5 C12.5 13.5, 9 16.5, 9 16.5 C9 16.5, 5.5 13.5, 5 10.5 C4.5 6.8, 6.8 5, 9 1.5 Z"
+              stroke="currentColor"
+              stroke-width="1.25"
+              fill="currentColor"
+              fill-opacity="0.22"
+            />
+            <path
+              d="M9 5.5 C10.2 7.8, 10.8 9.2, 9 12.5 C7.2 9.2, 7.8 7.8, 9 5.5 Z"
+              fill="currentColor"
+              opacity="0.85"
+            />
+          </svg>
           <div class="act-texts">
             <span class="act-label">{{ act.label }}</span>
             <span v-if="act.detail" class="act-detail">{{ act.detail }}</span>
@@ -374,22 +437,40 @@ function fillForm() {
 .ub-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid var(--ios-separator); }
 .ub-progress { font-size: 11.5px; color: var(--ios-label-secondary); font-family: var(--font-mono); }
 .ub-submit-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.ub-actions { display: flex; flex-direction: column; border-top: 1px solid var(--ios-separator); padding-top: 6px; }
-.act-row + .act-row { border-top: 1px solid var(--ios-separator); }
+.ub-actions { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--ios-separator); padding-top: 10px; }
+.act-row + .act-row { border-top: none; }
 .act-main {
   width: 100%;
-  border: none;
-  background: transparent;
-  padding: 8px 4px;
+  border: 1px solid var(--ios-separator);
+  background: var(--ios-bg-grouped);
+  padding: 10px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   text-align: left;
-  border-radius: 8px;
+  border-radius: 10px;
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
 }
-.act-main:hover:not(:disabled) { background: var(--ios-bg-grouped); }
-.act-texts { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.act-main:hover:not(:disabled) {
+  background: var(--opt-hover-bg);
+  border-color: var(--opt-hover-border);
+  transform: translateX(2px);
+}
+.act-diamond {
+  width: 15px;
+  height: 15px;
+  color: var(--ios-accent);
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform var(--transition-fast), opacity var(--transition-fast), filter var(--transition-fast);
+}
+.act-main:hover:not(:disabled) .act-diamond {
+  opacity: 1;
+  transform: scale(1.18) translateY(-1px);
+  filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.55));
+}
+.act-texts { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .act-label { font-size: 13px; font-weight: 500; color: var(--ios-accent); }
 .act-detail { font-size: 12px; color: var(--ios-label-secondary); }
 .act-arrow { color: var(--ios-label-tertiary); flex-shrink: 0; }

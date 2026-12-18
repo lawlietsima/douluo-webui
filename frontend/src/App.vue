@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import TopBar from './components/TopBar.vue'
 import LeftPanel from './components/LeftPanel.vue'
 import ChatPane from './components/ChatPane.vue'
+import RightPanel from './components/RightPanel.vue'
 import SlotModal from './components/SlotModal.vue'
 import HandoffConfirmModal from './components/HandoffConfirmModal.vue'
 import SearchHistoryModal from './components/SearchHistoryModal.vue'
@@ -30,6 +31,7 @@ const showSlots = ref(false)
 const showSearch = ref(false)
 const showSettings = ref(false)
 const showEditHandoff = ref(false)
+const rightPanelOpen = ref(false)
 
 async function triggerCompact() {
   try {
@@ -102,10 +104,12 @@ onUnmounted(() => {
 <template>
   <div class="workbench">
     <TopBar
+      :right-panel-open="rightPanelOpen"
       @open-slots="showSlots = true"
       @open-search="showSearch = true"
       @open-settings="showSettings = true"
       @trigger-compact="triggerCompact"
+      @toggle-right-panel="rightPanelOpen = !rightPanelOpen"
     />
 
     <div v-if="!archiveExists" class="missing-banner">
@@ -114,14 +118,23 @@ onUnmounted(() => {
     </div>
 
     <div class="columns">
-      <LeftPanel
-        @open-slots="showSlots = true"
-        @open-handoff-edit="showEditHandoff = true"
-      />
+      <LeftPanel />
       <ChatPane
         @open-slots="showSlots = true"
         @open-handoff-edit="showEditHandoff = true"
       />
+      <div
+        v-if="rightPanelOpen"
+        class="right-drawer-backdrop"
+        aria-hidden="true"
+        @click="rightPanelOpen = false"
+      />
+      <div class="right-panel-slot" :class="{ 'drawer-open': rightPanelOpen }">
+        <RightPanel
+          @open-slots="showSlots = true; rightPanelOpen = false"
+          @open-handoff-edit="showEditHandoff = true; rightPanelOpen = false"
+        />
+      </div>
     </div>
 
     <!-- Modals -->
@@ -198,12 +211,47 @@ onUnmounted(() => {
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: 316px minmax(0, 1fr);
+  grid-template-columns: 306px minmax(0, 1fr) 296px;
   grid-template-rows: minmax(0, 1fr);
+  position: relative;
 }
-@media (max-width: 960px) {
+.right-panel-slot {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.right-drawer-backdrop {
+  display: none;
+}
+@media (max-width: 1240px) {
   .columns {
-    grid-template-columns: 268px minmax(0, 1fr);
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .right-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 50px 0 0 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 35;
+  }
+  .right-panel-slot {
+    position: fixed;
+    top: 50px;
+    right: 0;
+    bottom: 0;
+    width: 300px;
+    z-index: 40;
+    transform: translateX(100%);
+    transition: transform var(--transition-normal);
+    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.35);
+  }
+  .right-panel-slot.drawer-open {
+    transform: translateX(0);
+  }
+}
+@media (max-width: 900px) {
+  .columns {
+    grid-template-columns: 248px minmax(0, 1fr);
   }
 }
 .ios-toast {
