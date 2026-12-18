@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import {
   ArrowUp,
   Bug,
+  ChevronUp,
   Clock,
   Copy,
   Download,
@@ -19,6 +20,7 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Trash2,
   Undo2,
   Volume2,
   Wind,
@@ -49,7 +51,7 @@ const taskStore = useTaskStore()
 
 const { save } = storeToRefs(archiveStore)
 const { debugMode } = storeToRefs(settingsStore)
-const { pendingMediaMap } = storeToRefs(taskStore)
+const { pendingMediaMap, replacingMediaMap } = storeToRefs(taskStore)
 const {
   active,
   messages,
@@ -206,11 +208,19 @@ function handleEditKeydown(ev: KeyboardEvent, msgId: string) {
 }
 
 async function confirmEdit(msgId: string) {
-  if (!editingText.value.trim()) return
+  const text = editingText.value.trim()
+  if (!text) return
+  const target = messages.value.find((m) => m.msg_id === msgId)
+  if (target?.role === 'user' && sessionStore.streaming) {
+    taskStore.notify('当前正在生成中，请先停止后再修改发送', 'warning')
+    return
+  }
+  editingMsgId.value = null
   try {
-    await sessionStore.editMessage(msgId, editingText.value)
-    editingMsgId.value = null
-    taskStore.notify('消息已修改', 'info')
+    const res = await sessionStore.editMessage(msgId, text)
+    if (!res?.regenerated) {
+      taskStore.notify('消息已修改', 'info')
+    }
   } catch (err: any) {
     taskStore.notify(err.message || '编辑失败', 'error')
   }
@@ -229,6 +239,59 @@ async function handleMedia(kind: 'scene' | 'short_video') {
   const chars = save.value?.present_characters || []
   const lastAsst = [...messages.value].reverse().find((m) => m.role === 'assistant')
   await taskStore.triggerMedia(kind, chars, lastAsst?.content.slice(0, 140) || '', lastAsst?.msg_id)
+}
+
+const expandedMediaPrompts = ref<Record<string, boolean>>({})
+
+function toggleMediaPrompts(msgId: string, idx: number) {
+  const key = `${msgId}:${idx}`
+  expandedMediaPrompts.value[key] = !expandedMediaPrompts.value[key]
+}
+
+function formatMediaDuration(ms?: number | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
+  if (ms < 1000) return `${ms}ms`
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+async function regenerateMedia(msg: ChatMessage, att: Record<string, any>, idx: number) {
+  const replacePath = typeof att.asset_path === 'string' && att.asset_path ? att.asset_path : undefined
+  const meta = att.request_meta
+  if (meta && typeof meta === 'object') {
+    await taskStore.triggerMedia(
+      String(meta.kind || 'scene'),
+      Array.isArray(meta.characters) ? meta.characters : [],
+      String(meta.scene_summary || ''),
+      msg.msg_id,
+      String(meta.prompt_hint || ''),
+      Boolean(meta.optimize_prompt),
+      idx,
+      replacePath,
+    )
+    return
+  }
+  const chars = save.value?.present_characters || []
+  await taskStore.triggerMedia('scene', chars, msg.content.slice(0, 140) || '', msg.msg_id, '', false, idx, replacePath)
+}
+
+async function deleteMediaAttachment(msg: ChatMessage, att: Record<string, any>, idx: number) {
+  const ok = await taskStore.confirm({
+    title: '删除图片',
+    message: '确认删除这张生成的图片吗？本地存档中的对应图片文件也会一并删除且无法恢复。',
+    confirmText: '确认删除',
+    cancelText: '取消',
+    danger: true,
+  })
+  if (!ok) return
+  try {
+    const assetPath = typeof att.asset_path === 'string' && att.asset_path ? att.asset_path : undefined
+    await taskStore.deleteMedia(msg.msg_id, idx, assetPath)
+    if (lightboxUrl.value && lightboxUrl.value === att.asset_url) {
+      lightboxUrl.value = ''
+    }
+  } catch (err: any) {
+    taskStore.notify(err.message || '删除图片失败', 'error')
+  }
 }
 
 function formatPatchSummary(patch: Record<string, any>, hasSceneHeader = false): string[] {
@@ -567,12 +630,22 @@ function handleGlobalPointerDown(e: MouseEvent) {
   hideSelectionMenu()
 }
 
+function handleLightboxKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && lightboxUrl.value) {
+    ev.preventDefault()
+    ev.stopPropagation()
+    lightboxUrl.value = ''
+  }
+}
+
 onMounted(() => {
   document.addEventListener('mousedown', handleGlobalPointerDown)
+  window.addEventListener('keydown', handleLightboxKeydown, true)
 })
 
 onUnmounted(() => {
   document.removeEventListener('mousedown', handleGlobalPointerDown)
+  window.removeEventListener('keydown', handleLightboxKeydown, true)
 })
 
 async function triggerSelectionImage() {
@@ -778,6 +851,9 @@ async function copySelectedText() {
         <!-- User Bubble -->
         <div v-else-if="msg.role === 'user'" class="user-row">
           <div v-if="editingMsgId !== msg.msg_id" class="msg-hover-actions">
+            <button class="mini-action" title="重生成" @click="sessionStore.regenerateFrom(msg.msg_id)">
+              <RotateCcw :size="12" :stroke-width="1.75" aria-hidden="true" />
+            </button>
             <button class="mini-action" title="编辑" @click="startEdit(msg)">
               <Pencil :size="12" :stroke-width="1.75" aria-hidden="true" />
             </button>
@@ -794,10 +870,10 @@ async function copySelectedText() {
               @keydown="handleEditKeydown($event, msg.msg_id)"
             />
             <div class="edit-footer">
-              <span class="edit-hint">Esc 取消 · Ctrl+Enter 保存</span>
+              <span class="edit-hint">Esc 取消 · Ctrl+Enter 保存并发送</span>
               <div class="edit-btns">
                 <button class="ios-btn" @click="editingMsgId = null">取消</button>
-                <button class="ios-btn ios-btn-primary" @click="confirmEdit(msg.msg_id)">保存</button>
+                <button class="ios-btn ios-btn-primary" @click="confirmEdit(msg.msg_id)">保存并发送</button>
               </div>
             </div>
           </div>
@@ -949,23 +1025,102 @@ async function copySelectedText() {
               <span>{{ pendingMediaMap[msg.msg_id] }}</span>
             </div>
             <div v-for="(att, i) in msg.media_attachments || []" :key="i" class="media-slot">
-              <button
-                v-if="att.status === 'done' && att.asset_url && !String(att.mime_type).startsWith('video')"
-                type="button"
-                class="media-thumb-btn"
-                title="点击放大查看"
-                @click="lightboxUrl = att.asset_url"
-              >
-                <img
-                  :src="att.asset_url"
-                  class="media-img"
-                  alt="剧情媒体"
-                />
-                <span class="media-zoom-pill">
-                  <ZoomIn :size="12" aria-hidden="true" />
-                  <span>点击放大</span>
-                </span>
-              </button>
+              <div v-if="replacingMediaMap[`${msg.msg_id}:${i}`]" class="media-loading-card">
+                <Loader2 :size="16" class="spin-icon" aria-hidden="true" />
+                <span>{{ replacingMediaMap[`${msg.msg_id}:${i}`] }}</span>
+              </div>
+              <template v-else-if="att.status === 'done' && att.asset_url && !String(att.mime_type).startsWith('video')">
+                <div class="media-thumb-wrap">
+                  <button
+                    type="button"
+                    class="media-thumb-btn"
+                    title="点击放大查看"
+                    @click="lightboxUrl = att.asset_url"
+                  >
+                    <img
+                      :src="att.asset_url"
+                      class="media-img"
+                      alt="剧情媒体"
+                    />
+                  </button>
+                  <div class="media-hover-actions">
+                    <button
+                      type="button"
+                      class="media-action-pill"
+                      title="使用相同参数重新生成"
+                      @click.stop="regenerateMedia(msg, att, i)"
+                    >
+                      <RotateCcw :size="12" aria-hidden="true" />
+                      <span>重新生成</span>
+                    </button>
+                    <button
+                      v-if="debugMode && (att.positive_prompt || att.negative_prompt !== undefined)"
+                      type="button"
+                      class="media-action-pill"
+                      title="查看本次出图正反向提示词"
+                      @click.stop="toggleMediaPrompts(msg.msg_id, i)"
+                    >
+                      <Code2 :size="12" aria-hidden="true" />
+                      <span>{{ expandedMediaPrompts[`${msg.msg_id}:${i}`] ? '收起提示词' : '提示词' }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="media-action-pill"
+                      title="点击放大查看"
+                      @click.stop="lightboxUrl = att.asset_url"
+                    >
+                      <ZoomIn :size="12" aria-hidden="true" />
+                      <span>放大</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="media-action-pill media-action-pill--danger"
+                      title="删除此图片（同步删除本地文件）"
+                      @click.stop="deleteMediaAttachment(msg, att, i)"
+                    >
+                      <Trash2 :size="12" aria-hidden="true" />
+                      <span>删除</span>
+                    </button>
+                  </div>
+                </div>
+                <div v-if="att.duration_ms || att.created_at" class="media-meta-bar">
+                  <span v-if="att.duration_ms" class="media-meta-item">
+                    生成耗时 {{ formatMediaDuration(att.duration_ms) }}
+                  </span>
+                  <span v-if="att.created_at" class="media-meta-item">
+                    {{ att.created_at }}
+                  </span>
+                </div>
+                <div
+                  v-if="debugMode && expandedMediaPrompts[`${msg.msg_id}:${i}`]"
+                  class="media-debug-prompts"
+                >
+                  <div class="mdp-header">
+                    <span class="mdp-title">出图提示词</span>
+                    <button
+                      type="button"
+                      class="mdp-collapse-btn"
+                      title="收起提示词"
+                      @click="toggleMediaPrompts(msg.msg_id, i)"
+                    >
+                      <ChevronUp :size="12" aria-hidden="true" />
+                      <span>收起提示词</span>
+                    </button>
+                  </div>
+                  <div class="mdp-row">
+                    <span class="mdp-label">原始提示词（优化前）：</span>
+                    <pre class="mdp-text">{{ att.raw_prompt || att.request_meta?.prompt_hint || '(空 — 仅结合当前场景)' }}</pre>
+                  </div>
+                  <div class="mdp-row">
+                    <span class="mdp-label">正向提示词（优化后）：</span>
+                    <pre class="mdp-text">{{ att.positive_prompt || '(无)' }}</pre>
+                  </div>
+                  <div class="mdp-row">
+                    <span class="mdp-label">负向提示词：</span>
+                    <pre class="mdp-text">{{ att.negative_prompt || '(空)' }}</pre>
+                  </div>
+                </div>
+              </template>
               <video
                 v-else-if="att.status === 'done' && att.asset_url"
                 :src="att.asset_url"
@@ -1795,9 +1950,14 @@ async function copySelectedText() {
 .media-slot {
   margin-top: 10px;
 }
-.media-thumb-btn {
+.media-thumb-wrap {
   position: relative;
   display: inline-block;
+  max-width: min(440px, 100%);
+}
+.media-thumb-btn {
+  position: relative;
+  display: block;
   padding: 0;
   border: 1px solid var(--ios-separator-strong);
   border-radius: 10px;
@@ -1806,7 +1966,7 @@ async function copySelectedText() {
   cursor: zoom-in;
   transition: transform var(--transition-fast), border-color var(--transition-fast);
 }
-.media-thumb-btn:hover {
+.media-thumb-wrap:hover .media-thumb-btn {
   transform: translateY(-1px);
   border-color: var(--ios-accent);
 }
@@ -1818,24 +1978,122 @@ async function copySelectedText() {
   height: auto;
   object-fit: cover;
 }
-.media-zoom-pill {
+.media-hover-actions {
   position: absolute;
+  left: 8px;
   right: 8px;
   bottom: 8px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+.media-thumb-wrap:hover .media-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.media-action-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 9999px;
-  background: rgba(11, 14, 21, 0.78);
-  border: 1px solid rgba(212, 168, 79, 0.35);
+  background: rgba(11, 14, 21, 0.84);
+  border: 1px solid rgba(212, 168, 79, 0.4);
   color: #ece9e2;
   font-size: 11px;
-  opacity: 0;
-  transition: opacity var(--transition-fast);
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
 }
-.media-thumb-btn:hover .media-zoom-pill {
-  opacity: 1;
+.media-action-pill:hover {
+  background: rgba(212, 168, 79, 0.24);
+  border-color: var(--ios-accent);
+}
+.media-action-pill--danger:hover {
+  background: rgba(220, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+}
+.media-meta-bar {
+  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ios-label-tertiary, var(--ios-label-secondary));
+}
+.media-meta-item {
+  font-variant-numeric: tabular-nums;
+}
+.media-debug-prompts {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ios-bg-grouped);
+  border: 1px solid var(--ios-separator);
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mdp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ios-separator);
+}
+.mdp-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+.mdp-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  border: 1px solid var(--ios-separator);
+  background: transparent;
+  color: var(--ios-label-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+}
+.mdp-collapse-btn:hover {
+  color: var(--ios-accent);
+  border-color: var(--ios-accent);
+  background: rgba(212, 168, 79, 0.1);
+}
+.mdp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mdp-label {
+  font-weight: 600;
+  color: var(--ios-accent);
+}
+.mdp-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
 }
 .media-video {
   max-width: 320px;

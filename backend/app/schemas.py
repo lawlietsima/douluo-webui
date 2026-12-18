@@ -32,6 +32,12 @@ class MediaResult(BaseModel):
     asset_url: str | None = None
     mime_type: str | None = None
     message: str = ""
+    raw_prompt: str | None = None
+    positive_prompt: str | None = None
+    negative_prompt: str | None = None
+    duration_ms: int | None = None
+    created_at: str | None = None
+    request_meta: dict[str, Any] | None = None
 
 
 class VoiceProfile(BaseModel):
@@ -348,6 +354,15 @@ class TriggerMediaRequest(BaseModel):
     scene_summary: str = ""
     prompt_hint: str = ""
     msg_id: str | None = None
+    optimize_prompt: bool = False
+    replace_index: int | None = None
+    replace_asset_path: str | None = None
+
+
+class DeleteMediaRequest(BaseModel):
+    msg_id: str
+    index: int | None = None
+    asset_path: str | None = None
 
 
 class ReloadArchiveRequest(BaseModel):

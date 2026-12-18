@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   Activity,
@@ -7,9 +7,13 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Eye,
   HardDrive,
+  ImagePlus,
   Shirt,
+  Sparkles,
   Users,
+  X,
 } from 'lucide-vue-next'
 import { useArchiveStore } from '../stores/useArchiveStore'
 import { useSessionStore } from '../stores/useSessionStore'
@@ -28,12 +32,26 @@ const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
 const { save, portraits, wardrobe } = storeToRefs(archiveStore)
-const { lastSliceHits } = storeToRefs(sessionStore)
+const { lastSliceHits, messages } = storeToRefs(sessionStore)
 const { slots, volumes, handoffSummary } = storeToRefs(slotStore)
 
 const wardrobeOpen = ref(false)
 const memoryOpen = ref(false)
 const diagOpen = ref(false)
+
+const charMenu = ref<{ open: boolean; x: number; y: number; name: string }>({
+  open: false,
+  x: 0,
+  y: 0,
+  name: '',
+})
+const charImageModal = ref<{ open: boolean; name: string; prompt: string; submitting: boolean }>({
+  open: false,
+  name: '',
+  prompt: '',
+  submitting: false,
+})
+const charPromptInputRef = ref<HTMLTextAreaElement | null>(null)
 
 const presentCharacters = computed(() => save.value?.present_characters || [])
 
@@ -58,6 +76,103 @@ function portraitUrl(name: string): string | null {
 function inspectCharacter(name: string) {
   sessionStore.runLocalCommand('查看', name)
 }
+
+function openCharMenu(ev: MouseEvent, name: string) {
+  const menuW = 156
+  const menuH = 88
+  const x = Math.min(ev.clientX, window.innerWidth - menuW - 8)
+  const y = Math.min(ev.clientY, window.innerHeight - menuH - 8)
+  charMenu.value = {
+    open: true,
+    x: Math.max(8, x),
+    y: Math.max(8, y),
+    name,
+  }
+}
+
+function closeCharMenu() {
+  if (charMenu.value.open) {
+    charMenu.value.open = false
+  }
+}
+
+function openCharImageModal(name: string) {
+  closeCharMenu()
+  charImageModal.value = {
+    open: true,
+    name,
+    prompt: '',
+    submitting: false,
+  }
+  nextTick(() => {
+    charPromptInputRef.value?.focus()
+  })
+}
+
+function closeCharImageModal() {
+  if (charImageModal.value.submitting) return
+  charImageModal.value.open = false
+}
+
+async function submitCharImage() {
+  const targetName = charImageModal.value.name.trim()
+  if (!targetName || charImageModal.value.submitting) return
+  charImageModal.value.submitting = true
+  try {
+    const lastAsst = [...messages.value].reverse().find((m) => m.role === 'assistant')
+    const res = await taskStore.triggerMedia(
+      'scene',
+      [targetName],
+      '',
+      lastAsst?.msg_id,
+      charImageModal.value.prompt.trim(),
+      true,
+    )
+    charImageModal.value.open = false
+    if (res.status === 'queued') {
+      taskStore.notify(`已提交「${targetName}」提示词优化与出图任务`, 'info')
+    }
+  } catch (err: any) {
+    taskStore.notify(err?.message || '提交出图任务失败', 'error')
+  } finally {
+    charImageModal.value.submitting = false
+  }
+}
+
+function handleCharPromptKeydown(ev: KeyboardEvent) {
+  if (ev.isComposing || ev.keyCode === 229) return
+  if (ev.key === 'Enter' && !ev.shiftKey) {
+    ev.preventDefault()
+    submitCharImage()
+  }
+}
+
+function handleGlobalKeydown(ev: KeyboardEvent) {
+  if (ev.key !== 'Escape') return
+  if (charImageModal.value.open) {
+    ev.preventDefault()
+    ev.stopPropagation()
+    closeCharImageModal()
+    return
+  }
+  if (charMenu.value.open) {
+    ev.preventDefault()
+    ev.stopPropagation()
+    closeCharMenu()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeCharMenu)
+  window.addEventListener('scroll', closeCharMenu, true)
+  window.addEventListener('keydown', handleGlobalKeydown, true)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('click', closeCharMenu)
+  window.removeEventListener('scroll', closeCharMenu, true)
+  window.removeEventListener('keydown', handleGlobalKeydown, true)
+})
 
 function triggerOutfit(label: string) {
   sessionStore.draftInput = `换衣 ${label}`
@@ -102,8 +217,9 @@ function slotBadge(type: string) {
             v-for="name in presentCharacters"
             :key="name"
             class="char-pill"
-            :title="`查看 ${name}（0 Token）`"
+            :title="`左键查看 ${name}（0 Token）· 右键出图`"
             @click="inspectCharacter(name)"
+            @contextmenu.prevent.stop="openCharMenu($event, name)"
           >
             <span class="char-pill-avatar">
               <img v-if="portraitUrl(name)" :src="portraitUrl(name)!" :alt="name" loading="lazy" />
@@ -215,6 +331,104 @@ function slotBadge(type: string) {
         <div v-else class="empty-hint left">本轮未触发设定切片</div>
       </div>
     </section>
+
+    <!-- Character Right-Click Context Menu -->
+    <Teleport to="body">
+      <div
+        v-if="charMenu.open"
+        class="char-ctx-menu"
+        :style="{ left: `${charMenu.x}px`, top: `${charMenu.y}px` }"
+        @click.stop
+      >
+        <button type="button" class="char-ctx-item" @click="openCharImageModal(charMenu.name)">
+          <ImagePlus :size="14" :stroke-width="1.8" aria-hidden="true" />
+          <span>出图</span>
+        </button>
+        <button
+          type="button"
+          class="char-ctx-item"
+          @click="inspectCharacter(charMenu.name); closeCharMenu()"
+        >
+          <Eye :size="14" :stroke-width="1.8" aria-hidden="true" />
+          <span>查看档案</span>
+        </button>
+      </div>
+
+      <!-- Character Image Prompt Modal -->
+      <div
+        v-if="charImageModal.open"
+        class="ios-modal-backdrop"
+        @click.self="closeCharImageModal"
+      >
+        <div class="ios-modal-sheet char-img-modal" role="dialog" aria-modal="true">
+          <header class="ios-modal-header">
+            <div class="char-img-title">
+              <span class="char-pill-avatar">
+                <img
+                  v-if="portraitUrl(charImageModal.name)"
+                  :src="portraitUrl(charImageModal.name)!"
+                  :alt="charImageModal.name"
+                />
+                <span v-else>{{ charImageModal.name.slice(0, 1) }}</span>
+              </span>
+              <h2>为「{{ charImageModal.name }}」出图</h2>
+            </div>
+            <button
+              type="button"
+              class="char-img-close"
+              aria-label="关闭"
+              @click="closeCharImageModal"
+            >
+              <X :size="16" :stroke-width="1.8" />
+            </button>
+          </header>
+
+          <div class="ios-modal-body char-img-body">
+            <div v-if="save?.location || save?.time_label" class="char-img-scene-tag">
+              <Compass :size="13" :stroke-width="1.8" aria-hidden="true" />
+              <span>当前场景：{{ save?.location || '未知地点' }} · {{ save?.time_label || '未知时间' }}</span>
+            </div>
+
+            <label class="char-img-label" for="char-image-prompt-input">
+              描述提示词（可选）
+            </label>
+            <textarea
+              id="char-image-prompt-input"
+              ref="charPromptInputRef"
+              v-model="charImageModal.prompt"
+              class="char-img-textarea"
+              rows="4"
+              placeholder="输入想生成的画面描述（如：神态、动作、服饰细节、构图视角等）。留空则直接结合当前场景与角色设定生成。"
+              @keydown="handleCharPromptKeydown"
+            />
+
+            <div class="char-img-hint">
+              <Sparkles :size="13" :stroke-width="1.8" aria-hidden="true" />
+              <span>将通过独立 LLM 会话结合当前剧情场景与角色设定，优化为 ComfyUI 正向提示词后自动出图（不占用主对话上下文）。</span>
+            </div>
+          </div>
+
+          <footer class="ios-modal-footer">
+            <button
+              type="button"
+              class="ios-btn ios-btn-soft"
+              :disabled="charImageModal.submitting"
+              @click="closeCharImageModal"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="ios-btn ios-btn-primary"
+              :disabled="charImageModal.submitting"
+              @click="submitCharImage"
+            >
+              {{ charImageModal.submitting ? '提交中…' : '优化并出图' }}
+            </button>
+          </footer>
+        </div>
+      </div>
+    </Teleport>
   </aside>
 </template>
 
@@ -530,5 +744,115 @@ function slotBadge(type: string) {
 .w-desc {
   font-size: 11.5px;
   color: var(--ios-label-secondary);
+}
+.char-ctx-menu {
+  position: fixed;
+  z-index: 220;
+  min-width: 144px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.char-ctx-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 7px 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.char-ctx-item:hover {
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+}
+.char-img-modal {
+  max-width: 480px;
+}
+.char-img-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.char-img-close {
+  border: none;
+  background: transparent;
+  color: var(--ios-label-secondary);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.char-img-close:hover {
+  background: var(--ios-fill-hover);
+  color: var(--ios-label-primary);
+}
+.char-img-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.char-img-scene-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ios-bg-grouped);
+  border: 1px solid var(--ios-separator);
+  color: var(--ios-label-secondary);
+  font-size: 12px;
+}
+.char-img-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ios-label-primary);
+}
+.char-img-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 92px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ios-separator-strong);
+  background: var(--ios-bg-grouped);
+  color: var(--ios-label-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+.char-img-textarea:focus {
+  border-color: var(--ios-accent);
+  box-shadow: 0 0 0 3px var(--ios-accent-soft);
+}
+.char-img-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
+}
+.char-img-hint svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--ios-accent);
 }
 </style>

@@ -381,11 +381,16 @@ onUnmounted(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 200;
+  max-width: min(640px, 92vw);
+  max-height: 160px;
+  overflow-y: auto;
   padding: 9px 16px;
-  border-radius: var(--radius-pill);
+  border-radius: 14px;
   background: rgba(28, 28, 30, 0.92);
   color: #ffffff;
   font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 .ios-toast.warning {

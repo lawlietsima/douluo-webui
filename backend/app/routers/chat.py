@@ -408,27 +408,52 @@ async def edit_message(msg_id: str, req: EditMessageRequest):
     runtime.ensure_current()
     active = runtime.slots.get_active()
     msgs = runtime.slots.read_session_messages(active.branch_id, active.session_id)
-    found = False
+    idx = next((i for i, m in enumerate(msgs) if m.msg_id == msg_id), -1)
+    if idx == -1:
+        raise HTTPException(status_code=404, detail="仅支持编辑当前活跃卷中的消息")
+
+    target = msgs[idx]
+    if target.role == "user":
+        runtime.slots.restore_undo_snapshot(active.branch_id, target.msg_id)
+        removed = msgs[idx:]
+        kept = msgs[:idx]
+        runtime.slots.write_session_messages(active.branch_id, active.session_id, kept)
+        runtime.slots.delete_messages_media_files(removed)
+        active = runtime.slots.get_active()
+        active.episode_turn = sum(1 for m in kept if m.role == "user" and m.channel == "ic")
+        active.last_msg_id = kept[-1].msg_id if kept else ""
+        if kept:
+            active.total_turn = kept[-1].turn
+        runtime.slots.save_active(active)
+        return {
+            "ok": True,
+            "msg_id": msg_id,
+            "regenerate": True,
+            "prompt_content": req.content,
+            "channel": target.channel,
+            "active": active.model_dump(),
+        }
+
     edited_segments: list[dict[str, Any]] | None = None
     edited_content = req.content
-    for m in msgs:
-        if m.msg_id == msg_id:
-            if m.role == "assistant":
-                parsed_segs = split_narrative_segments(req.content)
-                m.segments = parsed_segs
-                edited_content = (
-                    render_segments_as_text(parsed_segs)
-                    if DIALOGUE_START in req.content
-                    else req.content
-                )
-                edited_segments = [s.model_dump() for s in parsed_segs]
-            m.content = edited_content
-            found = True
-            break
-    if not found:
-        raise HTTPException(status_code=404, detail="仅支持编辑当前活跃卷中的消息")
+    if target.role == "assistant":
+        parsed_segs = split_narrative_segments(req.content)
+        target.segments = parsed_segs
+        edited_content = (
+            render_segments_as_text(parsed_segs)
+            if DIALOGUE_START in req.content
+            else req.content
+        )
+        edited_segments = [s.model_dump() for s in parsed_segs]
+    target.content = edited_content
     runtime.slots.write_session_messages(active.branch_id, active.session_id, msgs)
-    return {"ok": True, "msg_id": msg_id, "content": edited_content, "segments": edited_segments}
+    return {
+        "ok": True,
+        "msg_id": msg_id,
+        "regenerate": False,
+        "content": edited_content,
+        "segments": edited_segments,
+    }
 
 
 @router.post("/message/{msg_id}/rollback")
@@ -454,6 +479,7 @@ async def rollback_message(msg_id: str):
 
     kept = msgs[: idx + 1]
     runtime.slots.write_session_messages(active.branch_id, active.session_id, kept)
+    runtime.slots.delete_messages_media_files(removed)
     active = runtime.slots.get_active()
     active.episode_turn = sum(1 for m in kept if m.role == "user" and m.channel == "ic")
     active.last_msg_id = kept[-1].msg_id if kept else ""
@@ -478,11 +504,15 @@ async def prepare_regen(msg_id: str):
     user_msg = msgs[user_idx]
     runtime.slots.restore_undo_snapshot(active.branch_id, user_msg.msg_id)
 
+    removed = msgs[user_idx:]
     kept = msgs[:user_idx]
     runtime.slots.write_session_messages(active.branch_id, active.session_id, kept)
+    runtime.slots.delete_messages_media_files(removed)
     active = runtime.slots.get_active()
     active.episode_turn = sum(1 for m in kept if m.role == "user" and m.channel == "ic")
     active.last_msg_id = kept[-1].msg_id if kept else ""
+    if kept:
+        active.total_turn = kept[-1].turn
     runtime.slots.save_active(active)
 
     return {

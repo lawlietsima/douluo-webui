@@ -15,13 +15,14 @@ export interface ConfirmDialogOptions {
 export const useTaskStore = defineStore('task', () => {
   const tasks = ref<TaskInfo[]>([])
   const pendingMediaMap = ref<Record<string, string>>({})
+  const replacingMediaMap = ref<Record<string, string>>({})
   const toastMessage = ref('')
   const toastLevel = ref<'info' | 'warning' | 'error'>('info')
   const confirmDialog = ref<ConfirmDialogOptions | null>(null)
   let confirmResolver: ((ok: boolean) => void) | null = null
   let toastTimer: number | null = null
   let pollTimer: number | null = null
-  const activeMediaIds = new Map<string, string>()
+  const activeMediaIds = new Map<string, { msgId: string; replaceIndex?: number }>()
 
   function confirm(options: ConfirmDialogOptions): Promise<boolean> {
     if (confirmResolver) {
@@ -72,21 +73,30 @@ export const useTaskStore = defineStore('task', () => {
         if (t.kind === 'media') {
           if (t.status === 'queued' || t.status === 'running') {
             if (!activeMediaIds.has(t.task_id)) {
-              activeMediaIds.set(t.task_id, '')
+              activeMediaIds.set(t.task_id, { msgId: '' })
             }
           } else if (activeMediaIds.has(t.task_id)) {
-            const msgId = activeMediaIds.get(t.task_id) || ''
+            const meta = activeMediaIds.get(t.task_id)
             activeMediaIds.delete(t.task_id)
-            if (msgId && pendingMediaMap.value[msgId]) {
-              const nextMap = { ...pendingMediaMap.value }
-              delete nextMap[msgId]
-              pendingMediaMap.value = nextMap
+            if (meta) {
+              if (meta.replaceIndex !== undefined) {
+                const key = `${meta.msgId}:${meta.replaceIndex}`
+                if (replacingMediaMap.value[key]) {
+                  const nextMap = { ...replacingMediaMap.value }
+                  delete nextMap[key]
+                  replacingMediaMap.value = nextMap
+                }
+              } else if (meta.msgId && pendingMediaMap.value[meta.msgId]) {
+                const nextMap = { ...pendingMediaMap.value }
+                delete nextMap[meta.msgId]
+                pendingMediaMap.value = nextMap
+              }
             }
             if (t.result?.status === 'done') {
               shouldRefreshSession = true
-              notify('出图完成，已添加到对话中', 'info')
+              notify('记忆画卷已绘就', 'info')
             } else if (t.result?.status === 'error' || t.status === 'error') {
-              notify(t.result?.message || t.error || '出图失败', 'error')
+              notify(t.result?.message || t.error || '画卷凝绘受阻', 'error')
             }
           }
         }
@@ -109,6 +119,8 @@ export const useTaskStore = defineStore('task', () => {
 
   function clearLocalTasks() {
     activeMediaIds.clear()
+    pendingMediaMap.value = {}
+    replacingMediaMap.value = {}
     tasks.value = []
     _syncPolling()
   }
@@ -124,6 +136,9 @@ export const useTaskStore = defineStore('task', () => {
     sceneSummary = '',
     msgId?: string,
     promptHint = '',
+    optimizePrompt = false,
+    replaceIndex?: number,
+    replaceAssetPath?: string,
   ) {
     const res = await apiRequest('/api/media/trigger', {
       method: 'POST',
@@ -133,16 +148,32 @@ export const useTaskStore = defineStore('task', () => {
         scene_summary: sceneSummary,
         msg_id: msgId,
         prompt_hint: promptHint,
+        optimize_prompt: optimizePrompt,
+        replace_index: replaceIndex,
+        replace_asset_path: replaceAssetPath,
       }),
     })
     if (res.status === 'disabled') {
-      notify(res.message || '出图/出片服务未配置', 'info')
+      notify(res.message || '灵影绘卷服务尚未配置', 'info')
     } else {
       if (res.task?.task_id && msgId) {
-        activeMediaIds.set(res.task.task_id, msgId)
-        pendingMediaMap.value = {
-          ...pendingMediaMap.value,
-          [msgId]: kind === 'short_video' ? '正在生成剧情短片…' : '正在调用 ComfyUI 绘制场景插画…',
+        const loadingText =
+          kind === 'short_video'
+            ? '正在凝练魂影，演映此幕记忆…'
+            : optimizePrompt
+              ? '正在感悟此间意境，凝绘记忆画卷…'
+              : '正在凝绘此间场景画卷…'
+        activeMediaIds.set(res.task.task_id, { msgId, replaceIndex })
+        if (replaceIndex !== undefined) {
+          replacingMediaMap.value = {
+            ...replacingMediaMap.value,
+            [`${msgId}:${replaceIndex}`]: loadingText,
+          }
+        } else {
+          pendingMediaMap.value = {
+            ...pendingMediaMap.value,
+            [msgId]: loadingText,
+          }
         }
       }
       await refreshTasks()
@@ -161,9 +192,23 @@ export const useTaskStore = defineStore('task', () => {
     return res
   }
 
+  async function deleteMedia(msgId: string, index?: number, assetPath?: string) {
+    await apiRequest('/api/media/delete', {
+      method: 'POST',
+      body: JSON.stringify({
+        msg_id: msgId,
+        index,
+        asset_path: assetPath,
+      }),
+    })
+    await useSessionStore().refreshAllState({ preserveScroll: true })
+    notify('已删除图片', 'info')
+  }
+
   return {
     tasks,
     pendingMediaMap,
+    replacingMediaMap,
     toastMessage,
     toastLevel,
     confirmDialog,
@@ -175,5 +220,6 @@ export const useTaskStore = defineStore('task', () => {
     cancelTask,
     triggerMedia,
     speakDialogue,
+    deleteMedia,
   }
 })

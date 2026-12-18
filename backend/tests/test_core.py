@@ -739,6 +739,161 @@ def test_parse_ui_block_normalizes_missing_choice_group_keys_and_redundant_actio
     assert "`actions` 必须留空 `[]`" in joined
 
 
+@pytest.mark.asyncio
+async def test_edit_user_message_rolls_back_state_and_prepares_regen(tmp_path: Path, monkeypatch):
+    from app.routers import chat as chat_router
+    from app.runtime import AppRuntime
+    from app.schemas import ChatMessage, EditMessageRequest, InventoryItem
+
+    _seed_archive(tmp_path)
+    rt = AppRuntime()
+    rt.config.settings.archive_root = str(tmp_path)
+    rt.ensure_current()
+    monkeypatch.setattr(chat_router, "runtime", rt)
+
+    active = rt.slots.get_active()
+    branch_id = active.branch_id
+    session_id = active.session_id
+
+    # Turn 1 (kept context before edited turn 2)
+    u1 = ChatMessage(msg_id="msg_u1", turn=1, episode=1, role="user", channel="ic", content="进入村口")
+    a1 = ChatMessage(msg_id="msg_a1", turn=1, episode=1, role="assistant", channel="ic", content="你走进了村口。")
+    rt.slots.append_session_message(branch_id, session_id, u1)
+    rt.slots.append_session_message(branch_id, session_id, a1)
+    active.total_turn = 1
+    active.episode_turn = 1
+    active.last_msg_id = "msg_a1"
+    rt.slots.save_active(active)
+
+    # Save undo snapshot right before Turn 2
+    rt.slots.save_undo_snapshot(branch_id, "msg_u2")
+
+    # Turn 2 mutated save, inventory, quests, and turn counters (and Turn 3 followed)
+    rt.slots.save_inventory(branch_id, [InventoryItem(id="bow_1", name="阿玛的弓", qty=1)])
+    rt.guard.write_text_atomic("跑团存档.md", "# 跑团存档\n\n- 当前回合：2\n- 等级：12级\n")
+    rt.guard.write_text_atomic("支线台账.md", "# 支线台账\n\n- 新支线\n")
+    u2 = ChatMessage(msg_id="msg_u2", turn=2, episode=1, role="user", channel="ic", content="如实上报")
+    a2 = ChatMessage(msg_id="msg_a2", turn=2, episode=1, role="assistant", channel="ic", content="你获得了阿玛的弓。")
+    u3 = ChatMessage(msg_id="msg_u3", turn=3, episode=1, role="user", channel="ic", content="继续前进")
+    rt.slots.append_session_message(branch_id, session_id, u2)
+    rt.slots.append_session_message(branch_id, session_id, a2)
+    rt.slots.append_session_message(branch_id, session_id, u3)
+    active.total_turn = 3
+    active.episode_turn = 3
+    active.last_msg_id = "msg_u3"
+    rt.slots.save_active(active)
+
+    # Editing user message msg_u2 must rollback archive + inventory + turns and truncate >= msg_u2
+    res = await chat_router.edit_message("msg_u2", EditMessageRequest(content="如实上报，把阿玛的弓也报上去"))
+    assert res["ok"] is True
+    assert res["regenerate"] is True
+    assert res["prompt_content"] == "如实上报，把阿玛的弓也报上去"
+    assert res["channel"] == "ic"
+
+    kept = rt.slots.read_session_messages(branch_id, session_id)
+    assert [m.msg_id for m in kept] == ["msg_u1", "msg_a1"]
+    assert rt.slots.get_inventory(branch_id) == []
+    restored_save = rt.guard.read_text("跑团存档.md")
+    assert "当前回合：1" in restored_save
+    assert "等级：12级" not in restored_save
+    assert "新支线" not in rt.guard.read_text("支线台账.md")
+    restored_active = rt.slots.get_active()
+    assert restored_active.total_turn == 1
+    assert restored_active.episode_turn == 1
+    assert restored_active.last_msg_id == "msg_a1"
+
+    # Editing assistant message msg_a1 stays in-place without regenerating
+    asst_res = await chat_router.edit_message("msg_a1", EditMessageRequest(content="你缓缓走进了村口。"))
+    assert asst_res["ok"] is True
+    assert asst_res["regenerate"] is False
+    kept_after = rt.slots.read_session_messages(branch_id, session_id)
+    assert kept_after[1].content == "你缓缓走进了村口。"
+
+
+@pytest.mark.asyncio
+async def test_delete_media_attachment_and_regen_cleans_turn_images(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.routers import chat as chat_router
+    from app.routers import media_tts as media_tts_router
+    from app.runtime import AppRuntime
+    from app.schemas import ChatMessage
+
+    _seed_archive(tmp_path)
+    rt = AppRuntime()
+    rt.config.settings.archive_root = str(tmp_path)
+    rt.ensure_current()
+    monkeypatch.setattr(chat_router, "runtime", rt)
+    monkeypatch.setattr(media_tts_router, "runtime", rt)
+    active = rt.slots.get_active()
+    branch_id = active.branch_id
+    session_id = active.session_id
+
+    img_dir = tmp_path / "影像" / "剧情图" / branch_id
+    img_dir.mkdir(parents=True, exist_ok=True)
+    img1 = img_dir / "ep_01_a1_1.png"
+    img2 = img_dir / "ep_01_a1_2.png"
+    img3 = img_dir / "ep_01_a1_3.png"
+    img1.write_bytes(b"png1")
+    img2.write_bytes(b"png2")
+    img3.write_bytes(b"png3")
+
+    # Protected character ref image must never be deleted even if referenced
+    char_dir = tmp_path / "影像" / "角色图"
+    char_dir.mkdir(parents=True, exist_ok=True)
+    protected_img = char_dir / "hero.png"
+    protected_img.write_bytes(b"hero")
+
+    u1 = ChatMessage(msg_id="msg_u1", turn=1, episode=1, role="user", channel="ic", content="出发")
+    a1 = ChatMessage(
+        msg_id="msg_a1",
+        turn=1,
+        episode=1,
+        role="assistant",
+        channel="ic",
+        content="你看到了三幅画面。",
+        media_attachments=[
+            {"status": "done", "asset_path": f"影像/剧情图/{branch_id}/ep_01_a1_1.png", "asset_url": "/api/assets/file?ref=1"},
+            {"status": "done", "asset_path": f"影像/剧情图/{branch_id}/ep_01_a1_2.png", "asset_url": "/api/assets/file?ref=2"},
+            {"status": "done", "asset_path": f"影像/剧情图/{branch_id}/ep_01_a1_3.png", "asset_url": "/api/assets/file?ref=3"},
+        ],
+    )
+    rt.slots.append_session_message(branch_id, session_id, u1)
+    rt.slots.append_session_message(branch_id, session_id, a1)
+
+    client = TestClient(app)
+    r_del = client.post(
+        "/api/media/delete",
+        json={
+            "msg_id": "msg_a1",
+            "index": 0,
+            "asset_path": f"影像/剧情图/{branch_id}/ep_01_a1_1.png",
+        },
+    )
+    assert r_del.status_code == 200
+    assert r_del.json()["ok"] is True
+    assert not img1.exists()
+    assert img2.exists()
+    assert img3.exists()
+
+    msgs_after_del = rt.slots.read_session_messages(branch_id, session_id)
+    assert len(msgs_after_del[1].media_attachments) == 2
+
+    # Protected path deletion must be refused by delete_media_file
+    assert rt.slots.delete_media_file("影像/角色图/hero.png") is False
+    assert protected_img.exists()
+
+    # Regenerating current turn must delete all remaining images under that turn
+    res = await chat_router.prepare_regen("msg_a1")
+    assert res["ok"] is True
+    assert res["prompt_content"] == "出发"
+    assert not img2.exists()
+    assert not img3.exists()
+    assert rt.slots.read_session_messages(branch_id, session_id) == []
+
+
+
+
 
 
 

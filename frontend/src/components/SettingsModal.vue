@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   BookOpenText,
@@ -94,6 +94,8 @@ const form = reactive({
 
 const mediaOpts = reactive({
   workflow_path: '',
+  width: 768,
+  height: 1024,
   prompt_node_id: '6',
   negative_prompt_node_id: '7',
   sampler_node_id: '3',
@@ -103,6 +105,7 @@ const mediaOpts = reactive({
   reserve_mib: 11264,
   min_required_mib: 6500,
 })
+let mediaHydrated = false
 
 const uiTheme = ref<'dark' | 'light' | 'jade'>(
   (localStorage.getItem('douluo_theme') as 'dark' | 'light' | 'jade') || 'dark',
@@ -225,6 +228,8 @@ onMounted(async () => {
     })
     Object.assign(mediaOpts, {
       workflow_path: String(mExtra.workflow_path || ''),
+      width: Number(mExtra.width ?? 768),
+      height: Number(mExtra.height ?? 1024),
       prompt_node_id: String(mExtra.prompt_node_id || '6'),
       negative_prompt_node_id: String(mExtra.negative_prompt_node_id || '7'),
       sampler_node_id: String(mExtra.sampler_node_id || '3'),
@@ -234,6 +239,7 @@ onMounted(async () => {
       reserve_mib: Number(mExtra.reserve_mib ?? 11264),
       min_required_mib: Number(mExtra.min_required_mib ?? 6500),
     })
+    mediaHydrated = true
     Object.assign(form.tts, {
       enabled: Boolean(data.tts?.enabled),
       auto_play: Boolean(data.tts?.auto_play),
@@ -316,6 +322,28 @@ async function runTest(target: 'main' | 'compaction') {
   }
 }
 
+function syncResolutionToJson() {
+  if (form.media.provider_type !== 'comfyui') return
+  try {
+    const parsed = JSON.parse(form.media.extraJson || '{}')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      parsed.width = Number(mediaOpts.width) || 768
+      parsed.height = Number(mediaOpts.height) || 1024
+      form.media.extraJson = JSON.stringify(parsed, null, 2)
+    }
+  } catch {
+    // Ignore while user is typing invalid JSON
+  }
+}
+
+watch(
+  () => [mediaOpts.width, mediaOpts.height],
+  () => {
+    if (!mediaHydrated) return
+    syncResolutionToJson()
+  },
+)
+
 function onMediaProviderChange() {
   if (form.media.provider_type === 'comfyui') {
     if (!form.media.endpoint) {
@@ -324,8 +352,8 @@ function onMediaProviderChange() {
     if (!form.media.extraJson || form.media.extraJson.trim() === '{}') {
       form.media.extraJson = JSON.stringify(
         {
-          width: 768,
-          height: 1024,
+          width: Number(mediaOpts.width) || 768,
+          height: Number(mediaOpts.height) || 1024,
           steps: 10,
           cfg: 1.0,
         },
@@ -346,6 +374,9 @@ async function saveAll() {
       } else {
         delete mediaExtra.workflow_path
       }
+      mediaExtra.width = Number(mediaOpts.width) || 768
+      mediaExtra.height = Number(mediaOpts.height) || 1024
+      form.media.extraJson = JSON.stringify(mediaExtra, null, 2)
       mediaExtra.prompt_node_id = mediaOpts.prompt_node_id.trim() || '6'
       mediaExtra.negative_prompt_node_id = mediaOpts.negative_prompt_node_id.trim() || '7'
       mediaExtra.sampler_node_id = mediaOpts.sampler_node_id.trim() || '3'
@@ -1009,6 +1040,35 @@ async function saveAll() {
                   spellcheck="false"
                 />
                 <span class="field-help">需在 ComfyUI 开启 Dev Mode → Save (API Format) 导出</span>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="media-res-width">出图宽度 (Width)</label>
+                  <input
+                    id="media-res-width"
+                    v-model.number="mediaOpts.width"
+                    type="number"
+                    min="256"
+                    max="4096"
+                    step="64"
+                    placeholder="768"
+                    class="ios-input mono"
+                  />
+                </div>
+                <div class="field">
+                  <label for="media-res-height">出图高度 (Height)</label>
+                  <input
+                    id="media-res-height"
+                    v-model.number="mediaOpts.height"
+                    type="number"
+                    min="256"
+                    max="4096"
+                    step="64"
+                    placeholder="1024"
+                    class="ios-input mono"
+                  />
+                </div>
               </div>
 
               <div class="grid-3">

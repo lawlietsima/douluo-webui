@@ -280,6 +280,13 @@ export const useSessionStore = defineStore('session', () => {
       method: 'POST',
       body: JSON.stringify({ content }),
     })
+    if (res?.regenerate) {
+      await refreshAllState()
+      if (res.prompt_content) {
+        await sendMessage(res.prompt_content, res.channel === 'ooc' ? 'ooc' : 'ic')
+      }
+      return { regenerated: true }
+    }
     const target = messages.value.find((m) => m.msg_id === msgId)
     if (target) {
       target.content = typeof res?.content === 'string' ? res.content : content
@@ -287,6 +294,7 @@ export const useSessionStore = defineStore('session', () => {
         target.segments = res.segments
       }
     }
+    return { regenerated: false }
   }
 
   async function rollbackTo(msgId: string) {

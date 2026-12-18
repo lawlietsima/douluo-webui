@@ -273,20 +273,121 @@ class SlotManager:
         session_id: str,
         msg_id: str | None,
         attachment: dict[str, Any],
-    ) -> bool:
+        replace_index: int | None = None,
+        replace_asset_path: str | None = None,
+    ) -> tuple[bool, str | None]:
         msgs = self.read_session_messages(branch_id, session_id)
         if not msgs:
-            return False
+            return False, None
         target = None
         if msg_id:
             target = next((m for m in msgs if m.msg_id == msg_id), None)
         if target is None:
             target = next((m for m in reversed(msgs) if m.role == "assistant"), None)
         if target is None:
-            return False
-        target.media_attachments.append(attachment)
+            return False, None
+
+        old_asset_path: str | None = None
+        replaced_idx: int | None = None
+        if replace_asset_path:
+            for idx, item in enumerate(target.media_attachments):
+                if isinstance(item, dict) and item.get("asset_path") == replace_asset_path:
+                    replaced_idx = idx
+                    break
+        if replaced_idx is None and replace_index is not None:
+            if 0 <= replace_index < len(target.media_attachments):
+                replaced_idx = replace_index
+
+        if replaced_idx is not None:
+            prev = target.media_attachments[replaced_idx]
+            if isinstance(prev, dict):
+                old_asset_path = prev.get("asset_path")
+            target.media_attachments[replaced_idx] = attachment
+        else:
+            target.media_attachments.append(attachment)
+
         self.write_session_messages(branch_id, session_id, msgs)
-        return True
+        return True, old_asset_path
+
+    def delete_media_file(self, asset_path: str | None) -> bool:
+        """Physically delete a generated media file if it lives safely inside 影像/剧情图/."""
+        if not asset_path:
+            return False
+        try:
+            full_path, norm_rel = self.guard.resolve_safe(asset_path)
+            self.guard._check_write_allowed(norm_rel)
+            if not norm_rel.startswith("影像/剧情图/"):
+                return False
+            if full_path.is_file():
+                full_path.unlink(missing_ok=True)
+                return True
+        except Exception:
+            return False
+        return False
+
+    def delete_messages_media_files(self, messages: list[ChatMessage]) -> int:
+        """Physically delete all media files attached to the given messages."""
+        deleted = 0
+        for msg in messages:
+            for att in msg.media_attachments:
+                if isinstance(att, dict) and self.delete_media_file(att.get("asset_path")):
+                    deleted += 1
+        return deleted
+
+    def remove_media_from_message(
+        self,
+        branch_id: str,
+        session_id: str,
+        msg_id: str,
+        *,
+        index: int | None = None,
+        asset_path: str | None = None,
+    ) -> tuple[bool, str | None]:
+        """Remove a media attachment from a message and physically delete its archive file."""
+        candidate_sessions = [session_id]
+        sessions_dir = self.guard.root / "_webui_data" / "branches" / branch_id / "sessions"
+        if sessions_dir.is_dir():
+            for sf in sorted(sessions_dir.glob("*.jsonl")):
+                if sf.stem != session_id:
+                    candidate_sessions.append(sf.stem)
+
+        target_session: str | None = None
+        msgs: list[ChatMessage] = []
+        target: ChatMessage | None = None
+        for sid in candidate_sessions:
+            loaded = self.read_session_messages(branch_id, sid)
+            found = next((m for m in loaded if m.msg_id == msg_id), None)
+            if found is not None:
+                target_session = sid
+                msgs = loaded
+                target = found
+                break
+
+        if target is None or target_session is None:
+            return False, None
+
+        remove_idx: int | None = None
+        if asset_path:
+            for idx, item in enumerate(target.media_attachments):
+                if isinstance(item, dict) and item.get("asset_path") == asset_path:
+                    remove_idx = idx
+                    break
+        if remove_idx is None and index is not None:
+            if 0 <= index < len(target.media_attachments):
+                remove_idx = index
+        if remove_idx is None:
+            return False, None
+
+        removed = target.media_attachments.pop(remove_idx)
+        removed_asset_path = removed.get("asset_path") if isinstance(removed, dict) else None
+        self.write_session_messages(branch_id, target_session, msgs)
+
+        if removed_asset_path:
+            self.delete_media_file(removed_asset_path)
+        elif asset_path:
+            self.delete_media_file(asset_path)
+
+        return True, removed_asset_path
 
     # ------------------------------------------------------------------
     # Per-Turn Undo Snapshots (Current Episode Only)
@@ -314,6 +415,9 @@ class SlotManager:
         h_quest = self.guard.write_text_atomic("支线台账.md", quest_md)
         self.save_inventory(branch_id, [InventoryItem(**i) for i in inv_raw])
         active = self.get_active()
+        snap_active = self._read_json(f"{snap_dir}/active.json", {})
+        if isinstance(snap_active, dict) and "total_turn" in snap_active:
+            active.total_turn = int(snap_active["total_turn"])
         active.archive_hashes = {"跑团存档.md": h_save, "支线台账.md": h_quest}
         self.save_active(active)
         self.sync_branch_workspace(branch_id)

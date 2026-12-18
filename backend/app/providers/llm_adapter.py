@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
@@ -139,70 +140,82 @@ class LLMAdapter:
 
         usage: TokenUsage | None = None
         timeout = httpx.Timeout(timeout_sec, connect=15.0)
+        max_attempts = 2
         async with httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream("POST", url, headers=self._headers(api_key), json=payload) as resp:
-                if resp.status_code >= 400:
-                    body = await resp.aread()
-                    detail = body.decode("utf-8", errors="replace")[:300]
-                    raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {detail}")
-
-                async for line in resp.aiter_lines():
-                    if not line or not line.startswith("data:"):
+            for attempt in range(max_attempts):
+                async with client.stream("POST", url, headers=self._headers(api_key), json=payload) as resp:
+                    if resp.status_code in (502, 503, 504) and attempt + 1 < max_attempts:
+                        await resp.aread()
+                        await asyncio.sleep(1.0)
                         continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
+                    if resp.status_code >= 400:
+                        body = await resp.aread()
+                        detail = body.decode("utf-8", errors="replace")[:300]
+                        raise RuntimeError(f"LLM 请求失败 (HTTP {resp.status_code}): {detail}")
 
-                    if isinstance(chunk.get("usage"), dict):
-                        u = chunk["usage"]
-                        cached = 0
-                        if isinstance(u.get("prompt_tokens_details"), dict):
-                            cached = int(u["prompt_tokens_details"].get("cached_tokens", 0) or 0)
-                        elif "prompt_cache_hit_tokens" in u:
-                            cached = int(u.get("prompt_cache_hit_tokens", 0) or 0)
-                        usage = TokenUsage(
-                            prompt_tokens=int(u.get("prompt_tokens", 0) or 0),
-                            completion_tokens=int(u.get("completion_tokens", 0) or 0),
-                            cached_tokens=cached,
-                        )
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
 
-                    choices = chunk.get("choices") or []
-                    if choices:
-                        delta = choices[0].get("delta") or {}
-                        text = delta.get("content")
-                        if text:
-                            yield text, None
+                        if isinstance(chunk.get("usage"), dict):
+                            u = chunk["usage"]
+                            cached = 0
+                            if isinstance(u.get("prompt_tokens_details"), dict):
+                                cached = int(u["prompt_tokens_details"].get("cached_tokens", 0) or 0)
+                            elif "prompt_cache_hit_tokens" in u:
+                                cached = int(u.get("prompt_cache_hit_tokens", 0) or 0)
+                            usage = TokenUsage(
+                                prompt_tokens=int(u.get("prompt_tokens", 0) or 0),
+                                completion_tokens=int(u.get("completion_tokens", 0) or 0),
+                                cached_tokens=cached,
+                            )
+
+                        choices = chunk.get("choices") or []
+                        if choices:
+                            delta = choices[0].get("delta") or {}
+                            text = delta.get("content")
+                            if text:
+                                yield text, None
+                    break
 
         if usage is not None:
             yield "", usage
 
-    async def complete_json(
+    async def _complete(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
-        use_compaction: bool = True,
+        use_compaction: bool = False,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        error_prefix: str = "LLM 请求失败",
     ) -> tuple[str, TokenUsage]:
-        """Non-streaming completion used for episode compaction and JSON repair."""
-        base_url, api_key, model, temperature, max_tokens, timeout_sec, reasoning_effort = self._resolve_target(use_compaction)
+        """Non-streaming completion shared by compaction, JSON repair, and standalone tasks."""
+        base_url, api_key, model, cfg_temp, cfg_max_tokens, timeout_sec, cfg_reasoning = self._resolve_target(use_compaction)
+        eff_reasoning = cfg_reasoning if reasoning_effort is None else reasoning_effort.strip()
         url = f"{base_url}/chat/completions"
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "temperature": min(temperature, 0.3),
-            "max_tokens": max_tokens,
+            "temperature": cfg_temp if temperature is None else temperature,
+            "max_tokens": cfg_max_tokens if max_tokens is None else max_tokens,
             "stream": False,
         }
-        if reasoning_effort and reasoning_effort != "default":
-            payload["reasoning_effort"] = reasoning_effort
+        if eff_reasoning and eff_reasoning != "default":
+            payload["reasoning_effort"] = eff_reasoning
         timeout = httpx.Timeout(timeout_sec, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(url, headers=self._headers(api_key), json=payload)
             if resp.status_code >= 400:
-                raise RuntimeError(f"摘要模型请求失败 (HTTP {resp.status_code}): {resp.text[:300]}")
+                raise RuntimeError(f"{error_prefix} (HTTP {resp.status_code}): {resp.text[:300]}")
             data = resp.json()
             content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             u = data.get("usage") or {}
@@ -216,6 +229,40 @@ class LLMAdapter:
                 ),
             )
             return content, usage
+
+    async def complete_json(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        use_compaction: bool = True,
+    ) -> tuple[str, TokenUsage]:
+        """Non-streaming completion used for episode compaction and JSON repair."""
+        _base_url, _api_key, _model, temperature, _mt, _to, _re = self._resolve_target(use_compaction)
+        return await self._complete(
+            messages,
+            use_compaction=use_compaction,
+            temperature=min(temperature, 0.3),
+            error_prefix="摘要模型请求失败",
+        )
+
+    async def complete_text(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        use_compaction: bool = False,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+    ) -> tuple[str, TokenUsage]:
+        """Non-streaming standalone text completion (e.g., prompt optimization)."""
+        return await self._complete(
+            messages,
+            use_compaction=use_compaction,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+            error_prefix="LLM 请求失败",
+        )
 
     async def test_connection(self, use_compaction: bool = False) -> ServiceStatus:
         base_url, api_key, model, _temp, _mt, _to, reasoning_effort = self._resolve_target(use_compaction)
