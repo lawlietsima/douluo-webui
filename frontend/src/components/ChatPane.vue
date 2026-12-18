@@ -8,7 +8,6 @@ import {
   Clock,
   Copy,
   Download,
-  Film,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -233,12 +232,6 @@ async function handleSaveQuick() {
   } catch (err: any) {
     taskStore.notify(err.message || '存档失败', 'error')
   }
-}
-
-async function handleMedia(kind: 'scene' | 'short_video') {
-  const chars = save.value?.present_characters || []
-  const lastAsst = [...messages.value].reverse().find((m) => m.role === 'assistant')
-  await taskStore.triggerMedia(kind, chars, lastAsst?.content.slice(0, 140) || '', lastAsst?.msg_id)
 }
 
 const expandedMediaPrompts = ref<Record<string, boolean>>({})
@@ -1293,15 +1286,6 @@ async function copySelectedText() {
                 </div>
               </div>
             </div>
-            <button type="button" class="q-pill" @click="draftInput = '换衣 '">换衣</button>
-            <button type="button" class="q-pill" @click="handleMedia('scene')">
-              <ImageIcon :size="12" :stroke-width="1.75" aria-hidden="true" />
-              <span>出图</span>
-            </button>
-            <button type="button" class="q-pill" @click="handleMedia('short_video')">
-              <Film :size="12" :stroke-width="1.75" aria-hidden="true" />
-              <span>出片</span>
-            </button>
           </div>
 
           <button
