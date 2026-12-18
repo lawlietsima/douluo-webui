@@ -612,6 +612,90 @@ def test_new_game_clears_background_tasks(tmp_path: Path, monkeypatch):
     assert r_after.json()["tasks"] == []
 
 
+def test_switch_branch_restores_pc_panel_and_inventory(tmp_path: Path):
+    from app.archive_parser import ArchiveParser
+
+    _seed_archive(tmp_path)
+    guard = FileGuard(tmp_path)
+    slots = SlotManager(guard)
+    parser = ArchiveParser(guard)
+
+    # Main branch starts with 唐三 + 1 item
+    slots.save_inventory("main", [InventoryItem(id="m1", name="主线密信", category="clue", quantity=1)])
+    assert parser.parse_save_file()["pc"]["name"] == "唐三"
+
+    # Start a new branch ("测试") and mutate its PC panel & inventory
+    res = slots.start_new_game(mode="new_branch", branch_name="测试")
+    test_branch = res["branch_id"]
+    assert parser.parse_save_file()["pc"]["name"] == "未命名"
+    assert slots.get_inventory(test_branch) == []
+
+    guard.write_text_atomic(
+        "跑团存档.md",
+        "# 跑团存档\n\n- 当前回合：3\n- 当前地点：索托城\n- 当前时间：午时\n- 在场人物：小舞\n\n"
+        "## 主角面板\n- 姓名：太阳金乌主\n- 武魂：太阳金乌\n- 魂力：五十四级\n",
+    )
+    slots.save_inventory(test_branch, [InventoryItem(id="t1", name="金乌羽", category="key_item", quantity=2)])
+
+    # Switch back to main -> root 跑团存档.md & inventory switch to main
+    slots.switch_branch("main")
+    assert parser.parse_save_file()["pc"]["name"] == "唐三"
+    assert [i.name for i in slots.get_inventory("main")] == ["主线密信"]
+
+    # Switch back to test_branch -> root 跑团存档.md & inventory switch back to test_branch
+    slots.switch_branch(test_branch)
+    assert parser.parse_save_file()["pc"]["name"] == "太阳金乌主"
+    assert parser.parse_save_file()["location"] == "索托城"
+    assert [i.name for i in slots.get_inventory(test_branch)] == ["金乌羽"]
+
+    # Legacy branch without workspace/ should recover from slots/auto_before_load/
+    guard.delete_safe("_webui_data/branches/main/workspace")
+    slots.switch_branch("main")
+    assert parser.parse_save_file()["pc"]["name"] == "唐三"
+
+
+def test_delete_branch_api_and_protection(tmp_path: Path, monkeypatch):
+    from app.archive_parser import ArchiveParser
+
+    _seed_archive(tmp_path)
+    monkeypatch.setattr("app.config.LOCAL_FALLBACK_CONFIG", tmp_path / ".local_settings.json")
+    runtime.config.update({"archive_root": str(tmp_path)})
+    runtime.refresh_archive_root()
+
+    client = TestClient(app)
+
+    # Create two extra branches
+    r1 = client.post("/api/slots/new-game", json={"mode": "new_branch", "branch_name": "测试A"})
+    assert r1.status_code == 200
+    b_a = r1.json()["branch_id"]
+
+    r2 = client.post("/api/slots/new-game", json={"mode": "new_branch", "branch_name": "测试B"})
+    assert r2.status_code == 200
+    b_b = r2.json()["branch_id"]
+
+    # Deleting main is forbidden (403)
+    r_main = client.delete("/api/branches/main")
+    assert r_main.status_code == 403
+
+    # Delete inactive branch b_a -> stays on b_b
+    r_del_a = client.delete(f"/api/branches/{b_a}")
+    assert r_del_a.status_code == 200
+    assert r_del_a.json()["switched"] is False
+    assert r_del_a.json()["active"]["branch_id"] == b_b
+    assert not (tmp_path / "_webui_data" / "branches" / b_a).exists()
+
+    # Delete active branch b_b -> auto-switches back to main and restores main's save
+    r_del_b = client.delete(f"/api/branches/{b_b}")
+    assert r_del_b.status_code == 200
+    assert r_del_b.json()["switched"] is True
+    assert r_del_b.json()["active"]["branch_id"] == "main"
+    assert not (tmp_path / "_webui_data" / "branches" / b_b).exists()
+
+    parser = ArchiveParser(FileGuard(tmp_path))
+    assert parser.parse_save_file()["pc"]["name"] == "唐三"
+
+
+
 
 
 

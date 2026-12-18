@@ -9,6 +9,7 @@ import HandoffConfirmModal from './components/HandoffConfirmModal.vue'
 import SearchHistoryModal from './components/SearchHistoryModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import ConflictModal from './components/ConflictModal.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import { useArchiveStore } from './stores/useArchiveStore'
 import { useSessionStore } from './stores/useSessionStore'
 import { useSlotStore } from './stores/useSlotStore'
@@ -164,6 +165,8 @@ onUnmounted(() => {
       :changed-files="conflicts"
       @resolve="onResolveConflict"
     />
+
+    <ConfirmDialog />
 
     <!-- Toast -->
     <div v-if="toastMessage" class="ios-toast" :class="toastLevel" role="status">

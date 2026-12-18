@@ -4,14 +4,42 @@ import { apiRequest } from '../api/client'
 import type { TaskInfo } from '../types'
 import { useSessionStore } from './useSessionStore'
 
+export interface ConfirmDialogOptions {
+  title: string
+  message: string
+  confirmText?: string
+  cancelText?: string
+  danger?: boolean
+}
+
 export const useTaskStore = defineStore('task', () => {
   const tasks = ref<TaskInfo[]>([])
   const pendingMediaMap = ref<Record<string, string>>({})
   const toastMessage = ref('')
   const toastLevel = ref<'info' | 'warning' | 'error'>('info')
+  const confirmDialog = ref<ConfirmDialogOptions | null>(null)
+  let confirmResolver: ((ok: boolean) => void) | null = null
   let toastTimer: number | null = null
   let pollTimer: number | null = null
   const activeMediaIds = new Map<string, string>()
+
+  function confirm(options: ConfirmDialogOptions): Promise<boolean> {
+    if (confirmResolver) {
+      confirmResolver(false)
+      confirmResolver = null
+    }
+    confirmDialog.value = options
+    return new Promise<boolean>((resolve) => {
+      confirmResolver = resolve
+    })
+  }
+
+  function resolveConfirm(ok: boolean) {
+    const resolver = confirmResolver
+    confirmResolver = null
+    confirmDialog.value = null
+    if (resolver) resolver(ok)
+  }
 
   function notify(msg: string, level: 'info' | 'warning' | 'error' = 'info') {
     toastMessage.value = msg
@@ -138,6 +166,9 @@ export const useTaskStore = defineStore('task', () => {
     pendingMediaMap,
     toastMessage,
     toastLevel,
+    confirmDialog,
+    confirm,
+    resolveConfirm,
     notify,
     refreshTasks,
     clearLocalTasks,

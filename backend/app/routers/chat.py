@@ -334,6 +334,7 @@ async def chat_stream(req: ChatStreamRequest, request: Request):
                 active.last_msg_id = asst_msg_id
                 active.archive_hashes.update(new_hashes)
                 runtime.slots.save_active(active)
+                runtime.slots.sync_branch_workspace(branch_id)
 
                 patch_dict = patch_obj.model_dump()
                 patch_dict["inventory_notes"] = inv_notes

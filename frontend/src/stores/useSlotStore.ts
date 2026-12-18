@@ -50,7 +50,11 @@ export const useSlotStore = defineStore('slot', () => {
   }
 
   async function switchBranch(branchId: string) {
-    return await apiRequest(`/api/branches/${branchId}/switch`, { method: 'POST' })
+    return await apiRequest(`/api/branches/${encodeURIComponent(branchId)}/switch`, { method: 'POST' })
+  }
+
+  async function deleteBranch(branchId: string) {
+    return await apiRequest(`/api/branches/${encodeURIComponent(branchId)}`, { method: 'DELETE' })
   }
 
   async function requestCompaction() {
@@ -110,6 +114,7 @@ export const useSlotStore = defineStore('slot', () => {
     deleteSlot,
     startNewGame,
     switchBranch,
+    deleteBranch,
     requestCompaction,
     commitCompaction,
     updateHandoff,

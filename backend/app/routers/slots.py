@@ -134,6 +134,20 @@ async def switch_branch(branch_id: str):
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.delete("/branches/{branch_id}")
+async def delete_branch(branch_id: str):
+    runtime.ensure_current()
+    try:
+        res = runtime.slots.delete_branch(branch_id)
+        return {"ok": True, **res}
+    except ForbiddenPathError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/export/branch")
 async def export_branch(branch_id: str | None = Query(default=None)):
     runtime.ensure_current()

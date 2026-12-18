@@ -29,6 +29,7 @@
 7. **主角面板规范**：
    - 属性键名统一中文归一化、去重并屏蔽 `name`/重复 `姓名`，按固定优先级排序（`武魂 → 魂力 → 魂环 → 称号 → 属性偏向 → 金钱 → 出身 → 年龄 → 性别`）。
    - 键名禁止折行（`white-space: nowrap`），超过 12 字的长属性值自动切换为上下堆叠排版（`.attr-row.stacked`）。
+8. **严禁浏览器原生弹窗**：全站任何场景禁止调用 `window.alert` / `window.confirm` / `window.prompt`，所有二次确认与提示统一使用应用内 iOS 风格组件（`ConfirmDialog.vue` + `useTaskStore.confirm()` / `notify()`）。
 
 ---
 
@@ -66,6 +67,10 @@
 ## 5. 关键变更与避坑备忘（最新在前）
 
 - **2026-12-17（最新）**：
+  - 全面移除浏览器原生 `window.confirm` / `alert` 弹窗：新增全局 iOS 风格确认弹窗 `ConfirmDialog.vue`（挂载于 `App.vue`，由 `useTaskStore.confirm()` Promise API 驱动，支持 `Esc` 取消与危险红底主按钮），替换 `TopBar.vue` 中删除分支与清空历史两处 `window.confirm`，并将「严禁浏览器原生弹窗」写入视觉与交互红线。
+  - 新增左上角分支/存档选择器的**删除入口**：后端新增 `SlotManager.delete_branch()` 与 `DELETE /api/branches/{branch_id}`（禁止删除默认主线 `main`；若删除当前激活分支则自动切回 `main` 并恢复其工作区存档与索引）；前端 `TopBar.vue` 将原生 `<select>` 升级为自定义 iOS 风格下拉菜单，非主线分支右侧提供 `Trash2` 删除按钮与二次确认弹窗，支持点击外部/`Esc` 收起。
+  - 修复左上角切换分支后左侧角色面板与状态未随分支切换的问题：`SlotManager` 为每个分支新增独立工作区快照 `_webui_data/branches/{branch_id}/workspace/`（`跑团存档.md`、`支线台账.md`），在 `switch_branch`、`start_new_game(new_branch)`、`load_slot(fork)`、`restore_undo_snapshot` 与每轮 `chat` 补丁结算后自动同步与恢复，并重建索引；同时兼容历史遗留无 `workspace/` 的分支（按 `slots/auto_before_load` → 最新槽位 → 最新撤销快照 → 干净 T0 模板回退），以及完善分支 zip 导出/导入；前端 `TopBar.vue` 增加流式推演期间防误切分支保护，`LeftPanel.vue` 切换分支时自动重置展开状态。
+  - 修复左侧面板滚动后内容与顶部 Tab 栏重叠/顶部漏出的 Bug：`LeftPanel.vue` 将 `.left-panel` 拆分为固定不滚动的 `.left-tabs-bar`（`flex-shrink: 0` + 底部分隔线）与独立滚动的 `.left-scroll-body`（`flex: 1; min-height: 0; overflow-y: auto`），取代原先在带 `padding` 的滚动容器内使用 `position: sticky` 的写法。
   - 修复「清空历史 / 开新档」未清空右侧后台队列生图任务的问题：后端 `TaskRunner.clear()` 取消进行中任务并清空任务列表，`/api/slots/new-game` 联动清空并新增 `/api/tasks/clear`；前端 `useTaskStore.clearLocalTasks()` + `TopBar.vue` / `SlotModal.vue` 同步清空本地任务与轮询定时器。
 - **2026-12-17（基准：11 pytest passed）**：
   - 建立 `docs/` 完整文档体系（01–05）与本记忆文件 `docs/PROJECT_MEMORY.md`。

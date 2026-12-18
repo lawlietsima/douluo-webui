@@ -27,6 +27,19 @@ def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+FRESH_SAVE_MD = (
+    "# 跑团存档\n\n"
+    "- 当前回合：0\n"
+    "- 当前地点：待开局选定\n"
+    "- 当前时间：开局前\n"
+    "- 在场人物：无\n\n"
+    "## 主角面板\n"
+    "- 姓名：未命名\n"
+    "- 状态：待创建\n"
+)
+FRESH_QUESTS_MD = "# 支线台账\n\n## 进行中\n- （暂无）\n"
+
+
 class SlotManager:
     """
     Manages `_webui_data/` branches, active state, sessions, inventory, volumes,
@@ -86,6 +99,83 @@ class SlotManager:
                 {"ep_summary": None, "tail_messages": []},
             )
             self.guard.write_text_atomic(self._branch_rel("main", "sessions", "ep_01.jsonl"), "")
+            self.sync_branch_workspace("main")
+
+    # ------------------------------------------------------------------
+    # Per-Branch Workspace Snapshot (`跑团存档.md` & `支线台账.md`)
+    # ------------------------------------------------------------------
+
+    def sync_branch_workspace(self, branch_id: str) -> None:
+        """Persist current root archive files into the branch's isolated workspace copy."""
+        save_md = self.guard.read_text("跑团存档.md", allow_missing=True)
+        quest_md = self.guard.read_text("支线台账.md", allow_missing=True)
+        self.guard.write_text_atomic(self._branch_rel(branch_id, "workspace", "跑团存档.md"), save_md)
+        self.guard.write_text_atomic(self._branch_rel(branch_id, "workspace", "支线台账.md"), quest_md)
+
+    def _resolve_branch_workspace_files(self, branch_id: str) -> tuple[str, str]:
+        """
+        Resolve `(跑团存档.md, 支线台账.md)` for `branch_id`.
+        Priority:
+        1. Dedicated branch `workspace/` snapshot.
+        2. Legacy fallback: `slots/auto_before_load/` (auto-created before new-game / fork).
+        3. Legacy fallback: latest saved slot in `slots/`.
+        4. Legacy fallback: most recent `undo_snapshots/` entry.
+        5. Clean Turn-0 fresh template (never leak another branch's root save).
+        """
+        ws_save_rel = self._branch_rel(branch_id, "workspace", "跑团存档.md")
+        ws_quest_rel = self._branch_rel(branch_id, "workspace", "支线台账.md")
+        if (self.guard.root / ws_save_rel).exists():
+            save_md = self.guard.read_text(ws_save_rel, allow_missing=True)
+            quest_md = (
+                self.guard.read_text(ws_quest_rel, allow_missing=True)
+                if (self.guard.root / ws_quest_rel).exists()
+                else FRESH_QUESTS_MD
+            )
+            return save_md, quest_md
+
+        # Legacy fallback 1: auto_before_load slot
+        abl_save_rel = self._branch_rel(branch_id, "slots", "auto_before_load", "跑团存档.md")
+        if (self.guard.root / abl_save_rel).exists():
+            abl_quest_rel = self._branch_rel(branch_id, "slots", "auto_before_load", "支线台账.md")
+            save_md = self.guard.read_text(abl_save_rel, allow_missing=True)
+            quest_md = (
+                self.guard.read_text(abl_quest_rel, allow_missing=True)
+                if (self.guard.root / abl_quest_rel).exists()
+                else FRESH_QUESTS_MD
+            )
+            return save_md, quest_md
+
+        # Legacy fallback 2: newest slot in branch
+        for slot in self.list_slots(branch_id):
+            s_save_rel = self._branch_rel(branch_id, "slots", slot.slot_id, "跑团存档.md")
+            if (self.guard.root / s_save_rel).exists():
+                s_quest_rel = self._branch_rel(branch_id, "slots", slot.slot_id, "支线台账.md")
+                save_md = self.guard.read_text(s_save_rel, allow_missing=True)
+                quest_md = (
+                    self.guard.read_text(s_quest_rel, allow_missing=True)
+                    if (self.guard.root / s_quest_rel).exists()
+                    else FRESH_QUESTS_MD
+                )
+                return save_md, quest_md
+
+        # Legacy fallback 3: newest undo snapshot
+        undo_dir = self.guard.root / "_webui_data" / "branches" / branch_id / "undo_snapshots"
+        if undo_dir.exists():
+            candidates = [p for p in undo_dir.iterdir() if p.is_dir() and (p / "跑团存档.md").exists()]
+            candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            if candidates:
+                latest = candidates[0].name
+                u_save_rel = self._branch_rel(branch_id, "undo_snapshots", latest, "跑团存档.md")
+                u_quest_rel = self._branch_rel(branch_id, "undo_snapshots", latest, "支线台账.md")
+                save_md = self.guard.read_text(u_save_rel, allow_missing=True)
+                quest_md = (
+                    self.guard.read_text(u_quest_rel, allow_missing=True)
+                    if (self.guard.root / u_quest_rel).exists()
+                    else FRESH_QUESTS_MD
+                )
+                return save_md, quest_md
+
+        return FRESH_SAVE_MD, FRESH_QUESTS_MD
 
     # ------------------------------------------------------------------
     # Active State, Branch, Volumes, Inventory, Handoff, Sessions
@@ -226,6 +316,7 @@ class SlotManager:
         active = self.get_active()
         active.archive_hashes = {"跑团存档.md": h_save, "支线台账.md": h_quest}
         self.save_active(active)
+        self.sync_branch_workspace(branch_id)
         self.slicer.rebuild_index()
         return True
 
@@ -383,6 +474,8 @@ class SlotManager:
 
         # 2. Target branch resolution
         if mode == "fork":
+            # Persist source branch's live archive files before switching workspace to the forked branch
+            self.sync_branch_workspace(source_branch)
             target_branch = f"branch_{uuid.uuid4().hex[:6]}"
             b_meta = BranchMeta(
                 branch_id=target_branch,
@@ -436,6 +529,7 @@ class SlotManager:
             archive_hashes={"跑团存档.md": h_save, "支线台账.md": h_quest},
         )
         self.save_active(new_active)
+        self.sync_branch_workspace(target_branch)
 
         # 5. Rebuild index
         ok, idx_msg = self.slicer.rebuild_index()
@@ -450,6 +544,25 @@ class SlotManager:
         meta_rel = self._branch_rel(branch_id, "branch_meta.json")
         if not (self.guard.root / meta_rel).exists():
             raise FileNotFoundError(f"分支不存在: {branch_id}")
+
+        current_active = self.get_active()
+        if current_active.branch_id != branch_id:
+            # 1. Save outgoing branch's live archive files into its isolated workspace
+            if (self.guard.root / self._branch_rel(current_active.branch_id, "branch_meta.json")).exists():
+                self.sync_branch_workspace(current_active.branch_id)
+
+            # 2. Restore target branch's isolated archive files into workspace root
+            save_md, quest_md = self._resolve_branch_workspace_files(branch_id)
+            h_save = self.guard.write_text_atomic("跑团存档.md", save_md)
+            h_quest = self.guard.write_text_atomic("支线台账.md", quest_md)
+            # Materialize target workspace snapshot if it came from a legacy fallback
+            self.guard.write_text_atomic(self._branch_rel(branch_id, "workspace", "跑团存档.md"), save_md)
+            self.guard.write_text_atomic(self._branch_rel(branch_id, "workspace", "支线台账.md"), quest_md)
+            archive_hashes = {"跑团存档.md": h_save, "支线台账.md": h_quest}
+            self.slicer.rebuild_index()
+        else:
+            archive_hashes = self.guard.snapshot_archive_hashes()
+
         # Find latest session in branch
         s_dir = self.guard.root / "_webui_data" / "branches" / branch_id / "sessions"
         ep_files = sorted(s_dir.glob("ep_*.jsonl")) if s_dir.exists() else []
@@ -457,7 +570,8 @@ class SlotManager:
         ep_num = int(latest_session.split("_")[1]) if "_" in latest_session else 1
         msgs = self.read_session_messages(branch_id, latest_session)
         last_msg_id = msgs[-1].msg_id if msgs else ""
-        total_turn = msgs[-1].turn if msgs else 0
+        parsed_turn = int(self.parser.parse_save_file().get("turn", 0))
+        total_turn = msgs[-1].turn if msgs else parsed_turn
         ep_turns = sum(1 for m in msgs if m.role == "user" and m.channel == "ic")
         active = ActiveState(
             branch_id=branch_id,
@@ -466,10 +580,36 @@ class SlotManager:
             total_turn=total_turn,
             episode_turn=ep_turns,
             last_msg_id=last_msg_id,
-            archive_hashes=self.guard.snapshot_archive_hashes(),
+            archive_hashes=archive_hashes,
         )
         self.save_active(active)
         return active
+
+    def delete_branch(self, branch_id: str) -> dict[str, Any]:
+        if not re.match(r"^[a-zA-Z0-9_\-]+$", branch_id):
+            raise ValueError("分支 ID 不合法")
+        if branch_id == "main":
+            raise ForbiddenPathError("禁止删除默认主线分支 (main)")
+        meta_rel = self._branch_rel(branch_id, "branch_meta.json")
+        if not (self.guard.root / meta_rel).exists():
+            raise FileNotFoundError(f"分支不存在: {branch_id}")
+
+        active = self.get_active()
+        switched = False
+        if active.branch_id == branch_id:
+            remaining = [b.branch_id for b in self.list_branches() if b.branch_id != branch_id]
+            fallback = "main" if "main" in remaining else (remaining[0] if remaining else None)
+            if not fallback:
+                raise ForbiddenPathError("至少需要保留一个可用分支")
+            active = self.switch_branch(fallback)
+            switched = True
+
+        self.guard.delete_safe(self._branch_rel(branch_id))
+        return {
+            "deleted": branch_id,
+            "switched": switched,
+            "active": active.model_dump(),
+        }
 
     def delete_slot(self, slot_id: str) -> None:
         if slot_id == "auto_before_load":
@@ -501,6 +641,9 @@ class SlotManager:
             )
 
         if mode == "new_branch":
+            # Persist current branch's live archive files before switching to the new branch
+            if (self.guard.root / self._branch_rel(active.branch_id, "branch_meta.json")).exists():
+                self.sync_branch_workspace(active.branch_id)
             target_branch = f"branch_{uuid.uuid4().hex[:6]}"
             b_meta = BranchMeta(
                 branch_id=target_branch,
@@ -523,20 +666,8 @@ class SlotManager:
         self.save_handoff(target_branch, None, [])
         self.guard.write_text_atomic(self._branch_rel(target_branch, "sessions", "ep_01.jsonl"), "")
 
-        fresh_save = (
-            "# 跑团存档\n\n"
-            "- 当前回合：0\n"
-            "- 当前地点：待开局选定\n"
-            "- 当前时间：开局前\n"
-            "- 在场人物：无\n\n"
-            "## 主角面板\n"
-            "- 姓名：未命名\n"
-            "- 状态：待创建\n"
-        )
-        fresh_quests = "# 支线台账\n\n## 进行中\n- （暂无）\n"
-
-        h_save = self.guard.write_text_atomic("跑团存档.md", fresh_save)
-        h_quest = self.guard.write_text_atomic("支线台账.md", fresh_quests)
+        h_save = self.guard.write_text_atomic("跑团存档.md", FRESH_SAVE_MD)
+        h_quest = self.guard.write_text_atomic("支线台账.md", FRESH_QUESTS_MD)
 
         new_active = ActiveState(
             branch_id=target_branch,
@@ -548,6 +679,7 @@ class SlotManager:
             archive_hashes={"跑团存档.md": h_save, "支线台账.md": h_quest},
         )
         self.save_active(new_active)
+        self.sync_branch_workspace(target_branch)
         idx_ok, idx_msg = self.slicer.rebuild_index()
         return {
             "branch_id": target_branch,
@@ -569,11 +701,16 @@ class SlotManager:
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Include current canonical save & quest files (NEVER _主线底牌.md or settings.json!)
-            for fname in ("跑团存档.md", "支线台账.md"):
-                text = self.guard.read_text(fname, allow_missing=True)
-                if text:
-                    zf.writestr(f"archive/{fname}", text.encode("utf-8"))
+            # Include branch's canonical save & quest files (NEVER _主线底牌.md or settings.json!)
+            if bid == active.branch_id:
+                save_text = self.guard.read_text("跑团存档.md", allow_missing=True)
+                quest_text = self.guard.read_text("支线台账.md", allow_missing=True)
+            else:
+                save_text, quest_text = self._resolve_branch_workspace_files(bid)
+            if save_text:
+                zf.writestr("archive/跑团存档.md", save_text.encode("utf-8"))
+            if quest_text:
+                zf.writestr("archive/支线台账.md", quest_text.encode("utf-8"))
 
             for path in sorted(branch_dir.rglob("*")):
                 if not path.is_file():
@@ -599,6 +736,10 @@ class SlotManager:
                     sub = name[len("branch/"):]
                     raw = zf.read(info).decode("utf-8-sig", errors="replace")
                     self.guard.write_text_atomic(self._branch_rel(target_branch, sub), raw)
+                elif name in ("archive/跑团存档.md", "archive/支线台账.md"):
+                    fname = name.split("/", 1)[1]
+                    raw = zf.read(info).decode("utf-8-sig", errors="replace")
+                    self.guard.write_text_atomic(self._branch_rel(target_branch, "workspace", fname), raw)
 
         meta_data = self._read_json(self._branch_rel(target_branch, "branch_meta.json"), {})
         meta = BranchMeta(

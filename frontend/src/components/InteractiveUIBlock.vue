@@ -6,6 +6,7 @@ import type { UIBlockData } from '../types'
 const props = defineProps<{
   block: UIBlockData
   disabled?: boolean
+  readonly?: boolean
   flush?: boolean
 }>()
 
@@ -17,6 +18,8 @@ const emit = defineEmits<{
 const inputValues = reactive<Record<string, string>>({})
 const selectedChoices = reactive<Record<string, string>>({})
 const customChoices = reactive<Record<string, string>>({})
+
+const isLocked = computed(() => Boolean(props.disabled || props.readonly))
 
 // Initialize defaults
 for (const inp of props.block.inputs || []) {
@@ -59,7 +62,7 @@ const freeActionPrefix = computed(() => {
 })
 
 function submitFreeAction() {
-  if (props.disabled) return
+  if (isLocked.value) return
   const text = freeActionInput.value.trim()
   if (!text) return
   freeActionInput.value = ''
@@ -85,6 +88,7 @@ function isCustomOption(label: string): boolean {
 }
 
 function selectOption(groupKey: string, label: string) {
+  if (isLocked.value) return
   selectedChoices[groupKey] = label
 }
 
@@ -109,18 +113,20 @@ function buildComposedText(): string {
 const canSubmitForm = computed(() => buildComposedText().length > 0)
 
 function submitForm() {
+  if (isLocked.value) return
   const text = buildComposedText()
   if (text) emit('send', text)
 }
 
 function fillForm() {
+  if (isLocked.value) return
   const text = buildComposedText()
   if (text) emit('fill', text)
 }
 </script>
 
 <template>
-  <div class="ui-block-card" :class="{ compact: isCompactForm, flush: props.flush }">
+  <div class="ui-block-card" :class="{ compact: isCompactForm, flush: props.flush, 'is-readonly': props.readonly }">
     <div v-if="block.title || block.notice" class="ub-head">
       <div v-if="block.title || block.subtitle" class="ub-title-row">
         <span v-if="block.title" class="ub-title">{{ block.title }}</span>
@@ -144,7 +150,8 @@ function fillForm() {
             v-model="inputValues[inp.key]"
             class="ios-input ub-input-el"
             :placeholder="inp.placeholder || ''"
-            :disabled="disabled"
+            :disabled="isLocked"
+            :readonly="props.readonly"
           />
         </label>
       </div>
@@ -163,7 +170,7 @@ function fillForm() {
           class="opt-card"
           :class="{ selected: selectedChoices[grp.key] === opt.label }"
           :title="opt.detail || opt.label"
-          :disabled="disabled"
+          :disabled="isLocked"
           @click="selectOption(grp.key, opt.label)"
         >
           <div class="opt-top">
@@ -176,15 +183,15 @@ function fillForm() {
         </button>
       </div>
       <input
-        v-if="selectedChoices[grp.key] && isCustomOption(selectedChoices[grp.key])"
+        v-if="!props.readonly && selectedChoices[grp.key] && isCustomOption(selectedChoices[grp.key])"
         v-model="customChoices[grp.key]"
         class="ios-input mt-6"
         :placeholder="`输入自定义的${grp.title}…`"
-        :disabled="disabled"
+        :disabled="isLocked"
       />
     </div>
 
-    <div v-if="hasForm" class="ub-submit-bar">
+    <div v-if="hasForm && !props.readonly" class="ub-submit-bar">
       <span v-if="choiceProgress" class="ub-progress">
         已选 {{ choiceProgress.picked }} / {{ choiceProgress.total }} 项
       </span>
@@ -192,7 +199,7 @@ function fillForm() {
         <button
           type="button"
           class="ios-btn"
-          :disabled="disabled || !canSubmitForm"
+          :disabled="isLocked || !canSubmitForm"
           @click="fillForm"
         >
           <CornerDownLeft :size="13" :stroke-width="1.75" aria-hidden="true" />
@@ -201,7 +208,7 @@ function fillForm() {
         <button
           type="button"
           class="ios-btn ios-btn-primary"
-          :disabled="disabled || !canSubmitForm"
+          :disabled="isLocked || !canSubmitForm"
           @click="submitForm"
         >
           <Send :size="13" :stroke-width="1.75" aria-hidden="true" />
@@ -219,31 +226,31 @@ function fillForm() {
         <button
           type="button"
           class="act-main"
-          :disabled="disabled"
-          @click="emit('send', act.label)"
+          :disabled="isLocked"
+          @click="!isLocked && emit('send', act.label)"
         >
           <div class="act-texts">
             <span class="act-label">{{ act.label }}</span>
             <span v-if="act.detail" class="act-detail">{{ act.detail }}</span>
           </div>
-          <ChevronRight :size="15" :stroke-width="1.75" aria-hidden="true" class="act-arrow" />
+          <ChevronRight v-if="!props.readonly" :size="15" :stroke-width="1.75" aria-hidden="true" class="act-arrow" />
         </button>
       </div>
 
-      <div v-if="!hasForm" class="act-row act-free-row">
+      <div v-if="!hasForm && !props.readonly" class="act-row act-free-row">
         <span class="act-free-label">{{ freeActionPrefix }}</span>
         <input
           v-model="freeActionInput"
           type="text"
           class="ios-input act-free-input"
           :placeholder="freeActionPlaceholder"
-          :disabled="disabled"
+          :disabled="isLocked"
           @keydown="handleFreeKeydown"
         />
         <button
           type="button"
           class="ios-btn ios-btn-primary act-free-send"
-          :disabled="disabled || !freeActionInput.trim()"
+          :disabled="isLocked || !freeActionInput.trim()"
           title="发送自由指令"
           aria-label="发送自由指令"
           @click="submitFreeAction"
@@ -415,5 +422,24 @@ function fillForm() {
   height: 32px;
   padding: 0 11px;
   flex-shrink: 0;
+}
+.ui-block-card.is-readonly {
+  opacity: 0.72;
+}
+.ui-block-card.is-readonly .opt-card,
+.ui-block-card.is-readonly .act-main,
+.ui-block-card.is-readonly .ub-input-el {
+  pointer-events: none;
+  cursor: default;
+  box-shadow: none;
+}
+.opt-card:disabled,
+.act-main:disabled,
+.ub-input-el:disabled,
+.act-free-input:disabled {
+  cursor: not-allowed;
+}
+.ui-block-card.is-readonly .act-label {
+  color: var(--ios-label-secondary);
 }
 </style>

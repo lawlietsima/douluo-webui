@@ -153,6 +153,10 @@ function isActiveStreamMsg(msg: ChatMessage, idx: number): boolean {
   return streaming.value && msg.role === 'assistant' && idx === messages.value.length - 1
 }
 
+function isHistoricalUiBlock(idx: number): boolean {
+  return idx < messages.value.length - 1
+}
+
 async function onScroll() {
   const el = scrollEl.value
   if (!el) return
@@ -901,7 +905,8 @@ async function copySelectedText() {
               v-if="msg.ui_block && editingMsgId !== msg.msg_id"
               :block="msg.ui_block"
               :flush="!msg.content || !msg.content.trim()"
-              :disabled="streaming"
+              :disabled="streaming || isHistoricalUiBlock(msgIdx)"
+              :readonly="isHistoricalUiBlock(msgIdx)"
               @send="(text) => sessionStore.sendMessage(text, 'ic')"
               @fill="(text) => { draftInput = text }"
             />

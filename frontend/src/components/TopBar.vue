@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   Archive,
+  Check,
+  ChevronDown,
   FolderOpen,
   GitBranch,
   MapPin,
@@ -35,6 +37,19 @@ const { active, episodeSettings, tokenEstimate, lastUsage, episodeHint, streamin
 const { branches, compacting } = storeToRefs(slotStore)
 const { services, showClearHistory } = storeToRefs(settingsStore)
 const clearing = ref(false)
+const branchMenuOpen = ref(false)
+const branchBoxRef = ref<HTMLElement | null>(null)
+
+const activeBranchName = computed(() => {
+  const curId = active.value?.branch_id || 'main'
+  const found = branches.value.find((b) => b.branch_id === curId)
+  return found?.name || '主线'
+})
+
+const displayBranches = computed(() => {
+  if (branches.value.length > 0) return branches.value
+  return [{ branch_id: 'main', name: '主线', created_at: '' }]
+})
 
 const turnRatio = computed(() => {
   const cur = active.value?.episode_turn ?? 0
@@ -53,15 +68,79 @@ const tokenTooltip = computed(() => {
   return `输入估算: ${total.toLocaleString()} tokens · 前缀缓存/稳定区: ${cached.toLocaleString()} tokens`
 })
 
-async function onSwitchBranch(ev: Event) {
-  const bid = (ev.target as HTMLSelectElement).value
+function toggleBranchMenu() {
+  branchMenuOpen.value = !branchMenuOpen.value
+}
+
+function closeBranchMenu() {
+  branchMenuOpen.value = false
+}
+
+function onDocClick(ev: MouseEvent) {
+  if (!branchMenuOpen.value) return
+  if (branchBoxRef.value && !branchBoxRef.value.contains(ev.target as Node)) {
+    branchMenuOpen.value = false
+  }
+}
+
+function onDocKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && branchMenuOpen.value) {
+    branchMenuOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onDocKeydown)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onDocKeydown)
+})
+
+async function onSelectBranch(bid: string) {
+  closeBranchMenu()
   if (!bid || bid === active.value?.branch_id) return
+  if (streaming.value) {
+    taskStore.notify('当前正在推演中，请先停止生成后再切换分支', 'warning')
+    return
+  }
   try {
     await slotStore.switchBranch(bid)
     await sessionStore.refreshAllState()
     taskStore.notify('已切换分支', 'info')
   } catch (err: any) {
     taskStore.notify(err.message || '切换分支失败', 'error')
+  }
+}
+
+async function onDeleteBranch(branch: { branch_id: string; name: string }) {
+  if (branch.branch_id === 'main') return
+  closeBranchMenu()
+  if (streaming.value) {
+    taskStore.notify('当前正在推演中，请先停止生成后再删除分支', 'warning')
+    return
+  }
+  const isCurrent = branch.branch_id === active.value?.branch_id
+  const msg = isCurrent
+    ? `确认彻底删除当前分支「${branch.name}」吗？\n该分支下的对话历史、背包与存档槽位都会被移除，并自动切回主线。`
+    : `确认彻底删除分支「${branch.name}」吗？\n该分支下的对话历史、背包与存档槽位都会被移除且无法恢复。`
+  const ok = await taskStore.confirm({
+    title: '删除分支',
+    message: msg,
+    confirmText: '彻底删除',
+    cancelText: '取消',
+    danger: true,
+  })
+  if (!ok) return
+
+  try {
+    await slotStore.deleteBranch(branch.branch_id)
+    await sessionStore.refreshAllState()
+    taskStore.notify(`已删除分支「${branch.name}」`, 'info')
+  } catch (err: any) {
+    taskStore.notify(err.message || '删除分支失败', 'error')
   }
 }
 
@@ -79,9 +158,13 @@ async function onClearHistory() {
     taskStore.notify('当前正在推演中，请先停止生成后再清空', 'warning')
     return
   }
-  const ok = window.confirm(
-    '确认清空当前分支的全部对话历史、分卷与背包并重置回 T0 吗？（重置前会自动保留一份保护备份槽位）',
-  )
+  const ok = await taskStore.confirm({
+    title: '清空当前分支历史',
+    message: '确认清空当前分支的全部对话历史、分卷与背包并重置回 T0 吗？\n（重置前会自动保留一份保护备份槽位）',
+    confirmText: '确认清空',
+    cancelText: '取消',
+    danger: true,
+  })
   if (!ok) return
   clearing.value = true
   try {
@@ -108,19 +191,59 @@ function dotClass(status: string) {
 <template>
   <header class="topbar">
     <div class="topbar-left">
-      <div class="branch-box">
-        <GitBranch :size="14" :stroke-width="1.75" aria-hidden="true" class="muted-icon" />
-        <select
-          class="branch-select"
-          :value="active?.branch_id || 'main'"
+      <div ref="branchBoxRef" class="branch-dropdown">
+        <button
+          type="button"
+          class="branch-trigger"
+          :aria-expanded="branchMenuOpen"
+          aria-haspopup="listbox"
           aria-label="当前分支"
-          @change="onSwitchBranch"
+          @click="toggleBranchMenu"
         >
-          <option v-for="b in branches" :key="b.branch_id" :value="b.branch_id">
-            {{ b.name }}
-          </option>
-          <option v-if="branches.length === 0" value="main">主线</option>
-        </select>
+          <GitBranch :size="14" :stroke-width="1.75" aria-hidden="true" class="muted-icon" />
+          <span class="branch-label">{{ activeBranchName }}</span>
+          <ChevronDown
+            :size="14"
+            :stroke-width="1.75"
+            aria-hidden="true"
+            class="muted-icon branch-chevron"
+            :class="{ open: branchMenuOpen }"
+          />
+        </button>
+
+        <div v-if="branchMenuOpen" class="branch-menu" role="listbox" aria-label="分支列表">
+          <div
+            v-for="b in displayBranches"
+            :key="b.branch_id"
+            class="branch-option"
+            :class="{ active: b.branch_id === (active?.branch_id || 'main') }"
+            role="option"
+            :aria-selected="b.branch_id === (active?.branch_id || 'main')"
+            @click="onSelectBranch(b.branch_id)"
+          >
+            <span class="branch-option-main">
+              <Check
+                v-if="b.branch_id === (active?.branch_id || 'main')"
+                :size="13"
+                :stroke-width="2.2"
+                aria-hidden="true"
+                class="branch-check"
+              />
+              <span v-else class="branch-check-spacer" aria-hidden="true" />
+              <span class="branch-option-name" :title="b.name">{{ b.name }}</span>
+            </span>
+            <button
+              v-if="b.branch_id !== 'main'"
+              type="button"
+              class="branch-del-btn"
+              title="删除该分支"
+              :aria-label="`删除分支 ${b.name}`"
+              @click.stop="onDeleteBranch(b)"
+            >
+              <Trash2 :size="13" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <span class="episode-pill" :class="{ highlight: turnRatio.isSoft }">
@@ -224,22 +347,114 @@ function dotClass(status: string) {
   gap: 8px;
   min-width: 0;
 }
-.branch-box {
+.branch-dropdown {
+  position: relative;
+}
+.branch-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   background: var(--ios-fill-secondary);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  padding: 0 8px;
+  padding: 0 9px;
   height: 32px;
-}
-.branch-select {
-  border: none;
-  background: transparent;
   font-size: 13px;
   font-weight: 500;
-  outline: none;
-  max-width: 120px;
+  color: var(--ios-label-primary);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+.branch-trigger:hover {
+  background: var(--ios-fill-primary);
+}
+.branch-label {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branch-chevron {
+  transition: transform var(--transition-fast);
+}
+.branch-chevron.open {
+  transform: rotate(180deg);
+}
+.branch-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 196px;
+  max-width: 260px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  background: var(--ios-surface);
+  border: 1px solid var(--ios-separator);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.branch-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ios-label-primary);
+  transition: background var(--transition-fast);
+}
+.branch-option:hover {
+  background: var(--ios-fill-secondary);
+}
+.branch-option.active {
+  background: var(--ios-accent-soft);
+  color: var(--ios-accent);
+  font-weight: 600;
+}
+.branch-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.branch-check {
+  flex-shrink: 0;
+  color: var(--ios-accent);
+}
+.branch-check-spacer {
+  width: 13px;
+  flex-shrink: 0;
+}
+.branch-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branch-del-btn {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ios-label-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.branch-del-btn:hover {
+  background: rgba(255, 59, 48, 0.12);
+  color: var(--ios-red);
 }
 .muted-icon {
   color: var(--ios-label-secondary);

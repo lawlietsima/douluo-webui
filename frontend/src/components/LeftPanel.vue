@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import {
   Activity,
@@ -36,7 +36,7 @@ const slotStore = useSlotStore()
 const taskStore = useTaskStore()
 
 const { save, inventory, portraits, wardrobe } = storeToRefs(archiveStore)
-const { streaming, lastSliceHits } = storeToRefs(sessionStore)
+const { active, streaming, lastSliceHits } = storeToRefs(sessionStore)
 const { slots, volumes, handoffSummary } = storeToRefs(slotStore)
 
 const leftTab = ref<'character' | 'bag' | 'archive'>('character')
@@ -45,6 +45,15 @@ const expandedItemId = ref<string | null>(null)
 const wardrobeOpen = ref(false)
 const showItemEditor = ref(false)
 const editingItemId = ref<string | null>(null)
+
+watch(
+  () => active.value?.branch_id,
+  () => {
+    expandedItemId.value = null
+    showItemEditor.value = false
+    editingItemId.value = null
+  },
+)
 
 const itemForm = reactive({
   name: '',
@@ -310,6 +319,7 @@ async function requestDropItem(item: InventoryItem) {
       </div>
     </div>
 
+    <div class="left-scroll-body">
     <template v-if="leftTab === 'character'">
       <!-- Protagonist Card -->
       <section class="panel-section">
@@ -605,6 +615,7 @@ async function requestDropItem(item: InventoryItem) {
         </div>
       </section>
     </template>
+    </div>
 
     <!-- Manual Item Editor Modal -->
     <div v-if="showItemEditor" class="ios-modal-backdrop" @click.self="showItemEditor = false">
@@ -658,14 +669,21 @@ async function requestDropItem(item: InventoryItem) {
 .left-panel {
   height: 100%;
   min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--ios-separator);
+  background: var(--ios-bg-grouped);
+}
+.left-scroll-body {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  border-right: 1px solid var(--ios-separator);
-  background: var(--ios-bg-grouped);
 }
 .panel-section {
   display: flex;
@@ -969,11 +987,10 @@ async function requestDropItem(item: InventoryItem) {
   padding-top: 2px;
 }
 .left-tabs-bar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  flex-shrink: 0;
+  padding: 12px 12px 10px;
   background: var(--ios-bg-grouped);
-  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ios-separator);
 }
 .left-tabs {
   width: 100%;
